@@ -677,6 +677,23 @@ test("renders configured stay duration and omits the line for tasks without rete
   );
 });
 
+test("forwarded-message Bot task cards instruct participants to forward an actual bot message", () => {
+  const botTask = task({ id: "forwarded-bot-task" });
+  const text = taskCardText(
+    botTask,
+    "message_bot",
+    campaignRecord(botTask.id, "bot", {
+      bot_objective: "start_bot",
+      verification_method: "forwarded_message",
+    }),
+  );
+  assert.match(text, /OPEN ADVERTISER BOT/);
+  assert.match(text, /press START/);
+  assert.match(text, /Forward that actual message to this chat/);
+  assert.match(text, /verify it automatically/);
+  assert.doesNotMatch(text, /verification code|callback/i);
+});
+
 test("instant campaign settlement rechecks membership and delegates every outcome to the existing settlement RPC", async () => {
   const calls: string[] = [];
   const normalRetention = await settleAfterTelegramMembershipCheck(

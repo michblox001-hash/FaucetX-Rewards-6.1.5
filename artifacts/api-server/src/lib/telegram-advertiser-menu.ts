@@ -114,7 +114,7 @@ export function telegramAdvertiserMenu(
       return menu(
         "<b>🤖 Telegram Bot Advertising</b>\n\n" +
           "<i>Promote your Telegram bot to FaucetX users and grow your audience.</i>\n\n" +
-          "Bot campaigns require an active, tested integration that you own. Choose this option to begin setup.",
+          "Bot campaigns require only your public Telegram Bot link. Never provide a bot token or integration secret.",
         COMING_SOON_KEYBOARD,
       );
     case "📄 New Post Ad":

@@ -28,7 +28,6 @@ import {
 } from "./telegram-advertiser-format.js";
 import {
   nextTelegramAdvertiserStep,
-  matchesTestedTelegramBotIntegration,
   parseTelegramAdvertiserCallback,
   parseTelegramAdvertiserBotLink,
   parseTelegramAdvertiserResponse,
@@ -66,11 +65,6 @@ const controls = {
   resize_keyboard: true as const,
   is_persistent: true as const,
 };
-const integrationControls = {
-  keyboard: [["🛠 Create Setup Challenge"], ["🔙 Back", "❌ Cancel"], ["🏠 Home"]],
-  resize_keyboard: true as const,
-  is_persistent: true as const,
-};
 
 const prompts: Record<string, string> = {
   title: "<b>✏️ Campaign title</b>\n\n<i>Choose a clear name that helps you recognize this campaign.</i>\n\nEnter 3–80 characters.",
@@ -79,9 +73,7 @@ const prompts: Record<string, string> = {
   group_chat_id: "<b>🆔 Group ID</b>\n\n<i>This helps FaucetX verify membership in the correct group.</i>\n\nEnter the numeric Telegram group or supergroup ID.",
   instructions: "<b>📋 Participant instructions</b>\n\n<i>Tell participants exactly what to do after opening your destination.</i>\n\nEnter 3–1,000 characters.",
   retention_hours: "<b>⏱ Membership retention</b>\n\n<i>Choose how long participants must remain members before receiving a reward.</i>\n\nEnter a whole number within the configured range, or tap <b>⏭️ Skip</b> for no retention requirement. Eligible participants can receive a reward only after successful server-side membership verification.",
-  objective: "<b>🎯 Bot campaign objective</b>\n\n<i>Tell participants what interaction to complete with your bot.</i>\n\nSend one option exactly:\n<code>start_bot</code> — start your bot\n<code>complete_interaction</code> — complete an interaction\n<code>advertiser_action</code> — follow your custom instructions",
-  action_description: "<b>📋 Bot interaction instructions</b>\n\n<i>Describe the specific action participants must complete in your bot.</i>\n\nEnter 3–500 characters.",
-  integration_id: "<b>🔐 Verify your bot integration</b>\n\n<i>Only an active, tested integration that you own and that matches the submitted bot link can be used.</i>\n\nSend <code>LIST</code> to see matching integrations, or choose <b>🛠 Create Setup Challenge</b> to connect your bot securely. Never send a bot token or secret in Telegram.",
+  objective: "<b>🎯 Bot campaign objective</b>\n\n<i>Participants start your public Telegram bot and forward one actual message from it to FaucetX Rewards for verification.</i>\n\nThe supported objective is <code>start_bot</code>.",
   budget_usd: "<b>💰 Campaign budget</b>\n\n<i>Choose the total budget for this campaign.</i>\n\nEnter an amount in USD. FaucetX checks configured budget limits and available advertiser funds before submission.",
   cpc_usd: "<b>🧾 Cost per completion</b>\n\n<i>Choose the amount you will pay for each verified completion.</i>\n\nEnter a CPC in USD. The administrator-configured minimum applies.",
   daily_budget_usd: "<b>📆 Daily spending limit</b>\n\n<i>Choose an optional cap on campaign spending per UTC day.</i>\n\nEnter a daily USD limit, or tap <b>⏭️ No Daily Limit</b>.",
@@ -118,11 +110,11 @@ function isRecord(value: unknown): value is JsonRecord {
 }
 
 function controlsForStep(step: string) {
-  return step === "integration_id" ? integrationControls : controls;
+  return controls;
 }
 
 function previousStep(wizard: Wizard): string {
-  return previousTelegramAdvertiserStep(wizard.campaign_type, wizard.step, wizard.draft);
+  return previousTelegramAdvertiserStep(wizard.campaign_type, wizard.step);
 }
 
 function stepMarkup(wizard: Wizard) {
@@ -273,9 +265,6 @@ async function promptForStep(
   if (wizard.step === "daily_budget_usd") {
     return `${prompts.daily_budget_usd}\n\nDaily limits reset at 00:00 UTC. Your total campaign budget never resets.`;
   }
-  if (wizard.step === "integration_id") {
-    return `<b>⏳ Status: Awaiting advertiser integration</b>\n\n${prompts.integration_id}`;
-  }
   if (wizard.campaign_type === "bot" && wizard.step === "destination_url") {
     return botLinkPrompt();
   }
@@ -371,7 +360,7 @@ async function adminVerificationPrompt(
 }
 
 function botLinkPrompt(): string {
-  return "<b>🤖 Telegram bot link</b>\n\n<i>Send the link of the bot you want to promote.</i>\n\nExample: <code>https://t.me/YourExampleBot</code>\n\nOnly Telegram bot links are accepted. Channel, group and invite links cannot be used here.";
+  return "<b>🤖 Telegram bot link</b>\n\n<i>Send the public link of the bot you want to promote.</i>\n\nExample: <code>https://t.me/YourExampleBot</code>\n\nOnly a public Telegram Bot link is needed. Never provide a bot token or integration secret. Channel, group and invite links cannot be used here.";
 }
 
 async function identity(telegramId: number, allowBotAdminTest = false): Promise<AdvertiserIdentity | null> {
@@ -926,60 +915,6 @@ export async function handleTelegramAdvertiserWizard(
     );
     return true;
   }
-  if (wizard.step === "integration_id") {
-    const advertiserId = linked.advertiserId;
-    if (!advertiserId) {
-      await sendTelegramMessage(
-        chatId,
-        "<b>🔗 Bot test integration required</b>\n\n<i>Bot campaign tests require an active advertiser profile with an owned, active and tested bot integration. This test will still never create a live campaign or touch balances.</i>",
-      );
-      return true;
-    }
-    const { data: integrations, error } = await linked.admin.from("telegram_bot_integrations")
-      .select("id,advertiser_id,bot_username,status,last_tested_at,affiliate_tracking_status")
-      .eq("advertiser_id", advertiserId).order("created_at", { ascending: false }).limit(20);
-    if (error) throw new Error("Unable to load your Bot integrations.");
-    if (input === "🛠 Create Setup Challenge" || input.toLowerCase() === "setup") {
-      const { data: result, error: challengeError } = await linked.admin.functions.invoke("telegram-bot-campaign", {
-        body: { action: "telegram_create_integration_challenge", telegram_user_id: telegramId },
-      });
-      if (challengeError || !isRecord(result) || result.success !== true ||
-          typeof result.challenge !== "string" || typeof result.expires_at !== "string" ||
-          typeof result.connect_endpoint !== "string") {
-        throw new Error(challengeError?.message ?? "Could not create the Bot integration setup challenge.");
-      }
-      await sendTelegramMessage(
-        chatId,
-        `<b>🔐 Secure bot setup challenge</b>\n\n<i>Share this one-time challenge with your bot developer to connect your integration.</i>\n\n<b>Challenge:</b> <code>${escapeHtml(result.challenge)}</code>\n<b>Expires:</b> ${escapeHtml(formatCampaignDate(result.expires_at))}\n<b>Setup endpoint:</b> <code>${escapeHtml(result.connect_endpoint)}</code>\n\n<u>Never send your bot token or integration secret in Telegram or to FaucetX.</u>\n\nAfter connecting the bot through your own secure backend, run the existing integration test, then send <code>LIST</code>. Your campaign cannot proceed until the integration is active and tested.`,
-        { replyMarkup: integrationControls },
-      );
-      return true;
-    }
-    const submittedBot = parseTelegramAdvertiserBotLink(String(wizard.draft.destination_url ?? ""));
-    const tested = (integrations ?? []).filter((item) =>
-      matchesTestedTelegramBotIntegration(
-        item,
-        submittedBot?.username ?? null,
-        advertiserId,
-      )
-    );
-    if (input.toLowerCase() === "list") {
-      await sendTelegramMessage(chatId, tested.length
-        ? `<b>✅ Matching integrations</b>\n\n${tested.map((item, index) => `${index + 1}. <code>@${escapeHtml(item.bot_username)}</code> — active and tested`).join("\n")}\n\nSend the number of the integration to continue.`
-        : "<b>🔎 No matching integration found</b>\n\n<i>Connect and test this bot through your FaucetX account before continuing.</i>\n\nThe integration must be active, tested and match the bot link you entered.", { replyMarkup: integrationControls });
-      return true;
-    }
-    const index = Number(input) - 1;
-    const selected = tested[index];
-    if (!selected) {
-      await sendTelegramMessage(chatId, "<b>⚠️ Choose a verified integration</b>\n\n<i>Send the number of an active, tested integration matching this bot, or send <code>LIST</code> to view the available match.</i>", { replyMarkup: integrationControls });
-      return true;
-    }
-    const draft = { ...wizard.draft, integration_id: selected.id, integration_username: selected.bot_username, affiliate_tracking_status: selected.affiliate_tracking_status };
-    wizard = await saveWizard(linked, telegramId, wizard, nextTelegramAdvertiserStep(wizard.campaign_type, wizard.step, draft), draft);
-    await sendWizardStep(chatId, linked, wizard, "", requestId);
-    return true;
-  }
   if (wizard.step === "review") {
     await sendWizardStep(chatId, linked, wizard, "", requestId);
     return true;
@@ -1023,7 +958,7 @@ export async function handleTelegramAdvertiserWizard(
     }
   }
   try {
-    wizard = await saveWizard(linked, telegramId, wizard, nextTelegramAdvertiserStep(wizard.campaign_type, wizard.step, draft), draft);
+    wizard = await saveWizard(linked, telegramId, wizard, nextTelegramAdvertiserStep(wizard.campaign_type, wizard.step), draft);
   } catch (error) {
     if (error && typeof error === "object" && "budgetValidation" in error) {
       const validation = error.budgetValidation;
@@ -1115,7 +1050,7 @@ export async function handleTelegramAdvertiserWizardCallback(
       return true;
     }
     delete draft.admin_verification;
-    const next = nextTelegramAdvertiserStep(wizard.campaign_type, wizard.step, draft);
+    const next = nextTelegramAdvertiserStep(wizard.campaign_type, wizard.step);
     const saved = await saveWizard(linked, callback.from.id, wizard, next, draft);
     const skippedText: Record<string, string> = {
       retention_hours: "No retention requirement selected. Eligible participants can receive a reward only after successful server-side membership verification.",
@@ -1321,7 +1256,7 @@ export async function handleTelegramAdvertiserWizardCallback(
       linked,
       callback.from.id,
       wizard,
-      previousTelegramAdvertiserStep(wizard.campaign_type, wizard.step, wizard.draft),
+      previousTelegramAdvertiserStep(wizard.campaign_type, wizard.step),
       draft,
     );
     await sendWizardStep(chat.id, linked, previous, "", requestId);

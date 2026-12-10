@@ -1469,11 +1469,13 @@ interface AdminChannelCampaignInfo {
   retention_hours: number;
   retention_required?: boolean;
   channel_url: string;
-  channel_chat_id: string;
+  channel_chat_id: string | null;
   rejection_reason: string | null;
   bot_access_verified_at: string | null;
   pricing_snapshot: Record<string, unknown> | null;
   bot_integration_id?: string | null;
+  verification_method?: string | null;
+  bot_telegram_id?: number | null;
   bot_username?: string | null;
   bot_objective?: string | null;
   bot_action_description?: string | null;
@@ -1618,7 +1620,7 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
     if (channelTaskIds.length) {
       const [campaignResult, participantResult] = await Promise.all([
         supabase.from('telegram_channel_campaigns')
-          .select('task_id,campaign_type,funding_source,created_by_admin_user_id,channel_url,channel_chat_id,rejection_reason,budget_usd,reserved_budget_usd,spent_usd,released_usd,retention_hours,retention_required,bot_access_verified_at,pricing_snapshot,bot_integration_id,bot_username,bot_objective,bot_action_description,affiliate_tracking_status')
+          .select('task_id,campaign_type,funding_source,created_by_admin_user_id,channel_url,channel_chat_id,rejection_reason,budget_usd,reserved_budget_usd,spent_usd,released_usd,retention_hours,retention_required,bot_access_verified_at,pricing_snapshot,bot_integration_id,verification_method,bot_telegram_id,bot_username,bot_objective,bot_action_description,affiliate_tracking_status')
           .in('task_id', channelTaskIds),
         supabase.from('task_sessions')
           .select('id,task_id,user_id,status,membership_verified_at,retention_deadline,retention_last_checked_at,rewarded_at,created_at,profiles(first_name,username)')
@@ -2121,7 +2123,7 @@ function ChannelCampaignAdminDetails({
           <>
             <p>Advertiser bot: @{campaign.bot_username} · Objective: {campaign.bot_objective?.replaceAll('_', ' ') ?? 'unknown'}</p>
             {campaign.bot_action_description && <p>Required action: {campaign.bot_action_description}</p>}
-            <p>Integration: {campaign.integration_status ?? 'unknown'} · Last tested: {campaign.integration_last_tested_at ? new Date(campaign.integration_last_tested_at).toLocaleString() : 'never'} · Affiliate tracking: {campaign.affiliate_tracking_status ?? 'not configured'}</p>
+            <p>Verification: {campaign.verification_method === 'forwarded_message' ? 'Forward an actual message from the advertiser bot' : 'Legacy integration, code, and callback'}{campaign.verification_method === 'forwarded_message' ? ` · Pinned Bot ID: ${campaign.bot_telegram_id ?? 'first valid proof'}` : ` · Integration: ${campaign.integration_status ?? 'unknown'} · Last tested: ${campaign.integration_last_tested_at ? new Date(campaign.integration_last_tested_at).toLocaleString() : 'never'} · Affiliate tracking: ${campaign.affiliate_tracking_status ?? 'not configured'}`}</p>
           </>
         ) : (
           <p>Retention: {campaign.retention_required === false ? 'None — instant after membership verification' : `${campaign.retention_hours} hours`} · Countries: {task.country_targeting?.join(', ') || 'Worldwide'} · Devices: {task.device_targeting?.join(', ') || 'All supported'}</p>
@@ -2142,7 +2144,7 @@ function ChannelCampaignAdminDetails({
         ) : (
           <p>Pricing snapshot and full budget reservation are created only after approval.</p>
         )}
-        <p>Bot administrator check: {campaign.bot_access_verified_at ? `verified ${new Date(campaign.bot_access_verified_at).toLocaleString()}` : 'will be rechecked before approval'}</p>
+        {campaign.verification_method !== 'forwarded_message' && <p>Bot administrator check: {campaign.bot_access_verified_at ? `verified ${new Date(campaign.bot_access_verified_at).toLocaleString()}` : 'will be rechecked before approval'}</p>}
         {campaign.rejection_reason && <p className="text-red-300">Rejection reason: {campaign.rejection_reason}</p>}
       </div>
       <div className="border-t border-white/10 pt-2">

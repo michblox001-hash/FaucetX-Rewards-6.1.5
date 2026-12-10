@@ -85,8 +85,7 @@ export function parseTelegramBotLink(value: unknown): {
     const path = url.pathname.split('/').filter(Boolean);
     if (
       path.length !== 1 ||
-      !/^[A-Za-z0-9_]{5,32}$/.test(path[0] ?? '') ||
-      !path[0]!.toLowerCase().endsWith('bot')
+      !/^[A-Za-z0-9_]{5,32}$/.test(path[0] ?? '')
     ) return null;
     const entries = Array.from(url.searchParams.entries());
     if (entries.some(([key]) => key !== 'start') || entries.length > 1) return null;
