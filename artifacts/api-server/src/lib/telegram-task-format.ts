@@ -24,7 +24,8 @@ export type TelegramTaskCampaign = {
   advertiser_id?: string | null;
   campaign_type: "channel" | "group" | "bot" | null;
   channel_url: string;
-  channel_chat_id: string;
+  channel_chat_id: string | null;
+  verification_method?: "integration_callback" | "forwarded_message" | null;
   retention_hours: number;
   retention_required?: boolean;
   bot_username?: string | null;
@@ -436,6 +437,19 @@ export function taskCardText(
 
   if (!campaign || campaign.campaign_type !== "bot")
     return "This advertiser Bot campaign is unavailable.";
+  if (campaign.verification_method === "forwarded_message") {
+    return (
+      "⚠️ Disclaimer: This is a third-party advertisement. We are not responsible for interactions with this third-party bot.\n\n" +
+      `💰 Reward: ${reward.toLocaleString("en-US")} FCX\n\n` +
+      "🤖 OPEN ADVERTISER BOT\n\n" +
+      "Open the advertiser's bot and press START.\n\n" +
+      "After the bot sends you a message:\n" +
+      "1. Return to FaucetX Rewards.\n" +
+      "2. Forward that actual message to this chat.\n" +
+      "3. FaucetX will verify it automatically.\n" +
+      "4. Your reward will be credited after successful verification."
+    );
+  }
   const objective = string(campaign.bot_objective);
   const actionDescription = string(campaign.bot_action_description);
   let actionStep =

@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   nextTelegramAdvertiserStep,
-  matchesTestedTelegramBotIntegration,
   parseTelegramAdvertiserBotLink,
   parseTelegramAdvertiserCallback,
   parseTelegramAdvertiserResponse,
   parseTelegramAdvertiserSkipCallback,
   previousTelegramAdvertiserStep,
   skippedTelegramAdvertiserDraft,
+  telegramAdvertiserSteps,
 } from "../src/lib/telegram-advertiser-validation.ts";
 import {
   telegramAdvertiserCampaignDashboard,
@@ -24,6 +24,10 @@ test("campaign wizard validates destination, budget, retention and targeting inp
   assert.deepEqual(parseTelegramAdvertiserResponse("destination_url", "https://t.me/ValidBot", "bot"), {
     key: "destination_url",
     value: "https://t.me/ValidBot",
+  });
+  assert.deepEqual(parseTelegramAdvertiserResponse("destination_url", "https://t.me/YourBotUsername", "bot"), {
+    key: "destination_url",
+    value: "https://t.me/YourBotUsername",
   });
   assert.match(String(parseTelegramAdvertiserResponse("destination_url", "@ValidBot", "bot")), /Bot link/);
   assert.deepEqual(parseTelegramAdvertiserResponse("countries", "us, gb"), {
@@ -73,8 +77,6 @@ test("Bot destinations accept only canonical Bot links and normalize the usernam
     url: "https://t.me/ValidBot?start=abc_1",
   });
   for (const value of [
-    "https://t.me/ValidChannel",
-    "https://t.me/ValidGroup",
     "https://t.me/+InviteCode123",
     "https://example.com/ValidBot",
     "https://t.me/ValidBot/extra",
@@ -85,26 +87,11 @@ test("Bot destinations accept only canonical Bot links and normalize the usernam
     assert.equal(parseTelegramAdvertiserBotLink(value), null, value);
     assert.match(String(parseTelegramAdvertiserResponse("destination_url", value, "bot")), /Only a Telegram Bot link/);
   }
-  assert.equal(parseTelegramBotLink("https://t.me/ValidChannel"), null);
   assert.equal(parseTelegramBotLink("https://t.me/+InviteCode123"), null);
   assert.equal(parseTelegramBotLink("https://example.com/ValidBot"), null);
   assert.equal(parseTelegramBotLink("https://t.me:8443/ValidBot"), null);
   assert.equal(parseTelegramBotLink("https://t.me/ValidBot")?.username, "ValidBot");
-});
-
-test("Bot campaign selection requires the advertiser's active tested integration to match", () => {
-  const activeTested = {
-    advertiser_id: "advertiser-1",
-    bot_username: "ValidBot",
-    status: "active",
-    last_tested_at: "2026-12-01T10:00:00.000Z",
-  };
-  assert.equal(matchesTestedTelegramBotIntegration(activeTested, "validbot", "advertiser-1"), true);
-  assert.equal(matchesTestedTelegramBotIntegration(activeTested, "OtherBot", "advertiser-1"), false);
-  assert.equal(matchesTestedTelegramBotIntegration({ ...activeTested, status: "inactive" }, "ValidBot", "advertiser-1"), false);
-  assert.equal(matchesTestedTelegramBotIntegration({ ...activeTested, last_tested_at: null }, "ValidBot", "advertiser-1"), false);
-  assert.equal(matchesTestedTelegramBotIntegration(activeTested, null, "advertiser-1"), false);
-  assert.equal(matchesTestedTelegramBotIntegration(activeTested, "ValidBot", "another-advertiser"), false);
+  assert.equal(parseTelegramBotLink("https://t.me/YourBotUsername")?.username, "YourBotUsername");
 });
 
 test("optional wizard skips save explicit no-retention and unrestricted targeting values", () => {
@@ -200,12 +187,11 @@ test("campaign summary is HTML-formatted, escapes advertiser content, and marks 
       destination_url: "https://t.me/ShopBot",
       instructions: "Start the bot",
       objective: "start_bot",
-      integration_username: "ShopBot",
       budget_usd: 10,
     },
   );
   assert.match(botSummary, /<b>Objective:<\/b> start_bot/);
-  assert.match(botSummary, /<b>Integration:<\/b> @ShopBot/);
+  assert.doesNotMatch(botSummary, /Integration|secret|token/i);
   assert.doesNotMatch(botSummary, /Retention:/);
 
   const groupSummary = telegramAdvertiserSummary(
@@ -407,12 +393,12 @@ test("campaign callback refuses management when the Telegram identity has no act
 });
 
 test("channel and group wizards collect separate destination requirements", () => {
-  assert.equal(nextTelegramAdvertiserStep("channel", "destination_url", {}), "instructions");
-  assert.equal(nextTelegramAdvertiserStep("group", "destination_url", {}), "group_chat_id");
-  assert.equal(nextTelegramAdvertiserStep("group", "group_chat_id", {}), "instructions");
-  assert.equal(nextTelegramAdvertiserStep("channel", "expires_at", {}), "verify_admin");
-  assert.equal(nextTelegramAdvertiserStep("group", "expires_at", {}), "verify_admin");
-  assert.equal(previousTelegramAdvertiserStep("channel", "review", {}), "verify_admin");
+  assert.equal(nextTelegramAdvertiserStep("channel", "destination_url"), "instructions");
+  assert.equal(nextTelegramAdvertiserStep("group", "destination_url"), "group_chat_id");
+  assert.equal(nextTelegramAdvertiserStep("group", "group_chat_id"), "instructions");
+  assert.equal(nextTelegramAdvertiserStep("channel", "expires_at"), "verify_admin");
+  assert.equal(nextTelegramAdvertiserStep("group", "expires_at"), "verify_admin");
+  assert.equal(previousTelegramAdvertiserStep("channel", "review"), "verify_admin");
 });
 
 test("channel and group progress from skipped end date through administrator verification", () => {
@@ -424,8 +410,8 @@ test("channel and group progress from skipped end date through administrator ver
     });
     assert.ok(withoutEndDate);
     assert.equal(withoutEndDate.expires_at, null);
-    assert.equal(nextTelegramAdvertiserStep(campaignType, "expires_at", withoutEndDate), "verify_admin");
-    assert.equal(nextTelegramAdvertiserStep(campaignType, "verify_admin", withoutEndDate), "review");
+    assert.equal(nextTelegramAdvertiserStep(campaignType, "expires_at"), "verify_admin");
+    assert.equal(nextTelegramAdvertiserStep(campaignType, "verify_admin"), "review");
   }
 });
 
@@ -438,19 +424,31 @@ test("resume callback stays bound to its campaign draft ID and version", () => {
   });
 });
 
-test("Bot objective skips only advertiser action details when not required", () => {
-  assert.equal(
-    nextTelegramAdvertiserStep("bot", "objective", { objective: "start_bot" }),
-    "integration_id",
-  );
-  assert.equal(
-    nextTelegramAdvertiserStep("bot", "objective", { objective: "advertiser_action" }),
-    "action_description",
-  );
-  assert.equal(
-    nextTelegramAdvertiserStep("bot", "action_description", { objective: "advertiser_action" }),
-    "integration_id",
-  );
-  assert.equal(previousTelegramAdvertiserStep("bot", "integration_id", { objective: "advertiser_action" }), "action_description");
-  assert.equal(previousTelegramAdvertiserStep("bot", "integration_id", { objective: "start_bot" }), "objective");
+test("New Bot campaigns only collect a public bot link and support start_bot", () => {
+  assert.deepEqual(telegramAdvertiserSteps.bot, [
+    "title",
+    "description",
+    "destination_url",
+    "instructions",
+    "objective",
+    "budget_usd",
+    "cpc_usd",
+    "daily_budget_usd",
+    "countries",
+    "devices",
+    "expires_at",
+    "review",
+  ]);
+  assert.equal(nextTelegramAdvertiserStep("bot", "objective"), "budget_usd");
+  assert.equal(previousTelegramAdvertiserStep("bot", "budget_usd"), "objective");
+  assert.deepEqual(parseTelegramAdvertiserResponse("objective", "start_bot"), {
+    key: "objective",
+    value: "start_bot",
+  });
+  for (const unsupported of ["complete_interaction", "advertiser_action"]) {
+    assert.match(
+      String(parseTelegramAdvertiserResponse("objective", unsupported)),
+      /only supported Bot campaign objective is start_bot/i,
+    );
+  }
 });

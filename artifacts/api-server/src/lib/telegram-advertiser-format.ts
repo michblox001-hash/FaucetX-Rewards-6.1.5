@@ -83,12 +83,6 @@ export function telegramAdvertiserSummary(
     ...(wizard.campaign_type === "bot"
       ? [
           `<b>Objective:</b> ${escapeHtml(draft.objective ?? "Not specified")}`,
-          ...(draft.action_description
-            ? [
-                `<b>Bot instructions:</b> ${escapeHtml(draft.action_description)}`,
-              ]
-            : []),
-          `<b>Integration:</b> @${escapeHtml(draft.integration_username ?? "Not selected")}`,
         ]
       : [`<b>Retention:</b> ${retention}`]),
     `<b>Geography:</b> ${countries}`,

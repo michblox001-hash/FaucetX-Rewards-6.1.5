@@ -58,11 +58,12 @@ test("Chats navigation explains Channel and Group campaign entry points", () => 
   }
 });
 
-test("Bot ad explains integration requirements and other categories share a coming-soon message", () => {
+test("Bot ad requests only a public link and other categories share a coming-soon message", () => {
   const bot = telegramAdvertiserMenu("🤖 New Bot Ad");
   assert.ok(bot);
   assert.match(bot.text, /<b>🤖 Telegram Bot Advertising<\/b>/);
-  assert.match(bot.text, /active, tested integration/);
+  assert.match(bot.text, /only your public Telegram Bot link/);
+  assert.match(bot.text, /Never provide a bot token or integration secret/);
   assert.ok(bot.replyMarkup.keyboard.flat().includes("🔙 Back to New Ad"));
 
   for (const [button, category] of [

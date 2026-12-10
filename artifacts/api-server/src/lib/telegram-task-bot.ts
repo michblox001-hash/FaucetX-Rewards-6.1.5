@@ -59,6 +59,15 @@ type TelegramTaskMessage = {
   text?: string;
   caption?: string;
   photo?: Array<{ file_id: string; file_size?: number }>;
+  forward_origin?: {
+    type: string;
+    date?: number;
+    sender_user?: {
+      id: number;
+      is_bot: boolean;
+      username?: string;
+    };
+  };
 };
 type TelegramTaskCallback = {
   id: string;
@@ -172,16 +181,29 @@ function telegramTaskInlineKeyboard(
   browse: BrowseSession,
   task: TelegramTask,
   targetUrl: string,
+  campaign: TelegramTaskCampaign | null,
 ): { inline_keyboard: Array<Array<Record<string, unknown>>> } {
   const callback = (action: string) =>
     taskCallbackData(browse.id, browse.version, action);
   const isJoin = browse.category === "join_chat";
+  const isForwardedBot = campaign?.verification_method === "forwarded_message";
   return {
     inline_keyboard: [
       [
-        { text: isJoin ? "🔗 Join Chat" : "✉️ Message Bot", url: targetUrl },
         {
-          text: isJoin ? "✅ Joined" : "✅ Started",
+          text: isJoin
+            ? "🔗 Join Chat"
+            : isForwardedBot
+            ? "🤖 OPEN ADVERTISER BOT"
+            : "✉️ Message Bot",
+          url: targetUrl,
+        },
+        {
+          text: isJoin
+            ? "✅ Joined"
+            : isForwardedBot
+            ? "✅ I pressed Start"
+            : "✅ Started",
           callback_data: callback(isJoin ? "joined" : "started"),
         },
       ],
@@ -269,7 +291,7 @@ async function campaignsForTasks(
   const { data, error } = await admin
     .from("telegram_channel_campaigns")
     .select(
-      "task_id,advertiser_id,campaign_type,channel_url,channel_chat_id,retention_hours,retention_required,bot_username,bot_objective,bot_action_description,reserved_budget_usd,spent_usd,released_usd,pricing_snapshot",
+      "task_id,advertiser_id,campaign_type,channel_url,channel_chat_id,verification_method,retention_hours,retention_required,bot_username,bot_objective,bot_action_description,reserved_budget_usd,spent_usd,released_usd,pricing_snapshot",
     )
     .in("task_id", taskIds);
   if (error) throw new Error("Unable to load Telegram task campaign settings.");
@@ -553,7 +575,10 @@ async function prepareTaskSession(
     );
   }
   const campaignUrl = telegramTaskUrl(campaign.channel_url);
-  if (!campaignUrl || !campaign.channel_chat_id) {
+  if (
+    !campaignUrl ||
+    (campaign.campaign_type !== "bot" && !campaign.channel_chat_id)
+  ) {
     throw new TelegramTaskUnavailableError(
       "This advertiser campaign is missing its verified Telegram destination.",
     );
@@ -582,6 +607,11 @@ async function prepareTaskSession(
   ) {
     sessionId = existingSession.id;
   } else if (campaign.campaign_type === "group") {
+    if (!campaign.channel_chat_id) {
+      throw new TelegramTaskUnavailableError(
+        "This group campaign is missing its verified Telegram destination.",
+      );
+    }
     const member = await getTelegramChatMember(
       campaign.channel_chat_id,
       profile.telegram_id,
@@ -643,8 +673,9 @@ function taskMarkup(
   browse: BrowseSession,
   task: TelegramTask,
   targetUrl: string,
+  campaign: TelegramTaskCampaign | null,
 ) {
-  return telegramTaskInlineKeyboard(browse, task, targetUrl);
+  return telegramTaskInlineKeyboard(browse, task, targetUrl, campaign);
 }
 
 function taskInstructionsText(
@@ -766,7 +797,7 @@ async function displayNextTask(
       next,
       chatId,
       content,
-      taskMarkup(next, entry.task, prepared.targetUrl),
+      taskMarkup(next, entry.task, prepared.targetUrl, entry.campaign),
     );
     return;
   }
@@ -912,7 +943,7 @@ async function refreshTaskCard(
     browse,
     chatId,
     content,
-    taskMarkup(browse, task, url),
+    taskMarkup(browse, task, url, campaign),
   );
 }
 
@@ -1203,12 +1234,15 @@ async function checkBotCampaign(
     result.task_session_status === "rewarded" ||
     result.status === "rewarded"
   ) {
+    const forwarded = result.verification_method === "forwarded_message";
     await markUnavailableAndContinue(
       admin,
       profile,
       browse,
       chatId,
-      "✅ The advertiser’s signed verification and code were accepted. FaucetX settled your reward.",
+      forwarded
+        ? "✅ Your forwarded advertiser bot message was verified and your reward was settled."
+        : "✅ The advertiser’s signed verification and code were accepted. FaucetX settled your reward.",
     );
     return;
   }
@@ -1223,6 +1257,13 @@ async function checkBotCampaign(
       browse,
       chatId,
       "This Bot task session has expired.",
+    );
+    return;
+  }
+  if (result.verification_method === "forwarded_message") {
+    await sendTelegramMessage(
+      chatId,
+      "🤖 OPEN ADVERTISER BOT\n\nOpen the advertiser's bot and press START.\n\nAfter the bot sends you a message:\n1. Return to FaucetX Rewards.\n2. Forward that actual message to this chat.\n3. FaucetX will verify it automatically.\n4. Your reward will be credited after successful verification.",
     );
     return;
   }
@@ -1242,6 +1283,168 @@ async function checkBotCampaign(
       "Your code was accepted. FaucetX is waiting for the advertiser bot’s signed verification callback. No reward is credited until both checks succeed.";
   }
   await sendTelegramMessage(chatId, message);
+}
+
+export async function handleTelegramForwardedBotProof(
+  message: TelegramTaskMessage,
+  updateId: number,
+): Promise<boolean> {
+  if (
+    message.chat.type !== "private" ||
+    message.from?.id !== message.chat.id
+  ) return false;
+  const admin = getAdminClient();
+  const profile = await telegramProfile(admin, message.from.id);
+  if (!profile) {
+    if (message.forward_origin) {
+      await sendTelegramMessage(
+        message.chat.id,
+        "Link your Telegram account to FaucetX Rewards, then start a Bot campaign before forwarding its message.",
+      );
+      return true;
+    }
+    return false;
+  }
+  const browse = await currentBrowseForUser(admin, profile);
+  const task = browse?.current_task_id
+    ? await readTask(admin, browse.current_task_id)
+    : null;
+  const campaign = task ? await readCampaign(admin, task.id) : null;
+  const isForwardedBotSession = Boolean(
+    browse?.current_task_session_id &&
+      browse.category === "message_bot" &&
+      campaign?.campaign_type === "bot" &&
+      campaign.verification_method === "forwarded_message",
+  );
+  if (!message.forward_origin) {
+    if (!isForwardedBotSession) return false;
+    await sendTelegramMessage(
+      message.chat.id,
+      "Copied text and screenshots cannot be verified. Open the advertiser bot, press START, then forward the actual message it sends to this chat.",
+    );
+    return true;
+  }
+  if (!isForwardedBotSession || !browse?.current_task_session_id) {
+    await sendTelegramMessage(
+      message.chat.id,
+      "There is no active Bot campaign session for this forwarded message. Start a Bot campaign from FaucetX Rewards first, then forward a new message from the advertiser's bot.",
+    );
+    return true;
+  }
+  const origin = message.forward_origin;
+  if (
+    origin.type !== "user" ||
+    typeof origin.date !== "number" ||
+    !Number.isSafeInteger(origin.date) ||
+    !origin.sender_user ||
+    !Number.isSafeInteger(origin.sender_user.id) ||
+    typeof origin.sender_user.is_bot !== "boolean"
+  ) {
+    await sendTelegramMessage(
+      message.chat.id,
+      "This forward hides its original sender or came from a chat or channel. FaucetX can verify only a direct forward from the advertiser's bot. Forward the actual bot message instead.",
+    );
+    return true;
+  }
+  if (!Number.isSafeInteger(updateId) || updateId < 0) {
+    throw new Error("Telegram update ID is invalid.");
+  }
+  const { data, error } = await admin.rpc(
+    "verify_telegram_bot_forwarded_message",
+    {
+      p_session_id: browse.current_task_session_id,
+      p_user_id: profile.id,
+      p_telegram_user_id: String(profile.telegram_id),
+      p_telegram_update_id: updateId,
+      p_incoming_message_id: message.message_id,
+      p_origin_type: origin.type,
+      p_origin_sender_id: origin.sender_user.id,
+      p_origin_is_bot: origin.sender_user.is_bot,
+      p_origin_username: origin.sender_user.username ?? null,
+      p_origin_date: new Date(origin.date * 1000).toISOString(),
+    },
+  );
+  if (error) throw new Error("Unable to verify the forwarded Bot message.");
+  const result = rpcObject(data);
+  if (result.success === true && result.status === "rewarded") {
+    const details = [
+      Number.isFinite(Number(result.reward))
+        ? `Reward credited: ${Number(result.reward).toLocaleString("en-US")} FCX.`
+        : null,
+      Number.isFinite(Number(result.new_balance))
+        ? `Your new balance is ${Number(result.new_balance).toLocaleString("en-US")} FCX.`
+        : null,
+    ].filter(Boolean).join("\n");
+    await markUnavailableAndContinue(
+      admin,
+      profile,
+      browse,
+      message.chat.id,
+      `✅ BOT MESSAGE VERIFIED\n\nYour forwarded message has been verified successfully.\n\n${result.already_processed === true ? "This proof was already processed." : "Your campaign reward has been processed."}${details ? `\n\n${details}` : ""}`,
+    );
+    return true;
+  }
+  if (result.proof_verified === true) {
+    const settlementMessages: Record<string, string> = {
+      budget_exhausted:
+        "The campaign budget is exhausted. No reward was credited. Try again if the advertiser reopens or funds the campaign.",
+      daily_limit:
+        "The campaign's daily spending limit has been reached. No reward was credited. Try again after the daily limit resets.",
+      participant_limit:
+        "The campaign has reached its participant limit. No reward was credited.",
+      campaign_inactive:
+        "The campaign is paused or unavailable. No reward was credited.",
+      expired:
+        "The campaign session expired before settlement. No reward was credited.",
+    };
+    await sendTelegramMessage(
+      message.chat.id,
+      `✅ BOT MESSAGE VERIFIED\n\nYour forwarded message is genuine, but no reward was credited. ${settlementMessages[String(result.error_code)] ?? "The campaign could not settle this reward. Please try again later."}`,
+    );
+    return true;
+  }
+  if (result.error_code === "expired") {
+    await markUnavailableAndContinue(
+      admin,
+      profile,
+      browse,
+      message.chat.id,
+      "This Bot campaign session expired. Start another available Bot task, then forward a new message from that advertiser's bot.",
+    );
+    return true;
+  }
+  const errors: Record<string, string> = {
+    wrong_username:
+      "That message is from a different bot. Open the advertiser bot from the task card and forward a message from that bot.",
+    wrong_bot_id:
+      "The bot identity does not match this campaign. Reopen the advertiser bot from the task card and forward a new message.",
+    origin_not_bot:
+      "The original sender is not a bot. Forward a message sent directly by the advertiser's bot.",
+    message_before_session:
+      "That bot message was sent before this task started. Press START in the advertiser bot again and forward its new message.",
+    expired:
+      "This Bot campaign session has expired. Start the task again from FaucetX Rewards, then forward a new bot message.",
+    campaign_inactive:
+      "This Bot campaign is currently paused or unavailable, so no reward was credited. Try again when the campaign is active.",
+    budget_exhausted:
+      "This campaign has no available reward budget. Try again if the advertiser funds it.",
+    daily_limit:
+      "This campaign has reached its daily spending limit. Try again after it resets.",
+    already_verified:
+      "This task session has already been completed. Start a different available Bot campaign.",
+    session_already_completed:
+      "This Bot task session was already completed. Start a different available Bot campaign.",
+    duplicate_update:
+      "This Telegram message was already submitted. Forward a new message from the advertiser's bot.",
+    wrong_participant:
+      "This forward does not match your active FaucetX task session. Start the task from your own Telegram account and forward a new message.",
+  };
+  await sendTelegramMessage(
+    message.chat.id,
+    errors[String(result.error_code)] ??
+      "This message could not be accepted. Open the advertiser bot, press START, and forward an actual new message from it to this chat.",
+  );
+  return true;
 }
 
 async function handleStarted(
@@ -1671,10 +1874,12 @@ export async function handleTelegramTaskPhoto(
   if (!profile) return false;
   const browse = await currentBrowseForUser(admin, profile);
   if (!browse?.current_task_id) return false;
-  const messageText =
-    browse.category === "join_chat"
-      ? "Telegram channel and group tasks are verified by checking your live membership; screenshots cannot replace that check."
-      : "Advertiser Bot campaigns require their unique verification code and authenticated callback. Send the code as text.";
+  const campaign = await readCampaign(admin, browse.current_task_id);
+  const messageText = browse.category === "join_chat"
+    ? "Telegram channel and group tasks are verified by checking your live membership; screenshots cannot replace that check."
+    : campaign?.verification_method === "forwarded_message"
+    ? "Screenshots cannot be verified. Open the advertiser bot, press START, then forward its actual message to this chat."
+    : "Advertiser Bot campaigns require their unique verification code and authenticated callback. Send the code as text.";
   await sendTelegramMessage(message.chat.id, messageText);
   return true;
 }

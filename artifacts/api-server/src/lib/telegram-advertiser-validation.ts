@@ -4,7 +4,7 @@ type JsonRecord = Record<string, unknown>;
 export const telegramAdvertiserSteps: Record<CampaignType, readonly string[]> = {
   channel: ["title", "description", "destination_url", "instructions", "retention_hours", "budget_usd", "cpc_usd", "daily_budget_usd", "countries", "devices", "expires_at", "verify_admin", "review"],
   group: ["title", "description", "destination_url", "group_chat_id", "instructions", "retention_hours", "budget_usd", "cpc_usd", "daily_budget_usd", "countries", "devices", "expires_at", "verify_admin", "review"],
-  bot: ["title", "description", "destination_url", "instructions", "objective", "action_description", "integration_id", "budget_usd", "cpc_usd", "daily_budget_usd", "countries", "devices", "expires_at", "review"],
+  bot: ["title", "description", "destination_url", "instructions", "objective", "budget_usd", "cpc_usd", "daily_budget_usd", "countries", "devices", "expires_at", "review"],
 };
 
 const optionalSkipSteps: Record<string, string> = {
@@ -83,7 +83,6 @@ export function parseTelegramAdvertiserBotLink(value: string): {
       url.hash ||
       segments.length !== 1 ||
       !/^[A-Za-z0-9_]{5,32}$/i.test(segments[0] ?? "") ||
-      !segments[0]!.toLowerCase().endsWith("bot") ||
       (url.search && !/^\?start=[A-Za-z0-9_-]{1,64}$/i.test(url.search))
     ) return null;
     const username = segments[0]!;
@@ -93,49 +92,21 @@ export function parseTelegramAdvertiserBotLink(value: string): {
   }
 }
 
-export function matchesTestedTelegramBotIntegration(
-  integration: {
-    advertiser_id: string;
-    bot_username: string;
-    status: string;
-    last_tested_at: string | null;
-  },
-  submittedUsername: string | null,
-  advertiserId: string,
-): boolean {
-  return Boolean(
-    submittedUsername &&
-      integration.advertiser_id === advertiserId &&
-      integration.status === "active" &&
-      integration.last_tested_at &&
-      integration.bot_username.toLowerCase() === submittedUsername.toLowerCase(),
-  );
-}
-
 export function nextTelegramAdvertiserStep(
   campaignType: CampaignType,
   currentStep: string,
-  draft: JsonRecord,
 ): string {
   const list = telegramAdvertiserSteps[campaignType];
   const index = list.indexOf(currentStep);
-  if (campaignType === "bot" && currentStep === "objective" &&
-      draft.objective !== "advertiser_action") {
-    return list[Math.min(index + 2, list.length - 1)] ?? "review";
-  }
   return list[Math.min(index + 1, list.length - 1)] ?? "review";
 }
 
 export function previousTelegramAdvertiserStep(
   campaignType: CampaignType,
   currentStep: string,
-  draft: JsonRecord,
 ): string {
   const list = telegramAdvertiserSteps[campaignType];
   const index = list.indexOf(currentStep);
-  if (campaignType === "bot" && currentStep === "integration_id") {
-    return draft.objective === "advertiser_action" ? "action_description" : "objective";
-  }
   return list[Math.max(0, index - 1)] ?? "title";
 }
 
@@ -145,10 +116,9 @@ export function parseTelegramAdvertiserResponse(
   campaignType?: CampaignType,
 ): { key: string; value: unknown } | string {
   const input = value.trim();
-  if (step === "title" || step === "description" || step === "instructions" ||
-      step === "action_description") {
+  if (step === "title" || step === "description" || step === "instructions") {
     const min = step === "title" ? 3 : step === "description" ? 10 : 3;
-    const max = step === "title" ? 80 : step === "description" ? 300 : step === "action_description" ? 500 : 1000;
+    const max = step === "title" ? 80 : step === "description" ? 300 : 1000;
     return input.length >= min && input.length <= max
       ? { key: step, value: input }
       : `Please enter ${min}–${max} characters.`;
@@ -175,9 +145,9 @@ export function parseTelegramAdvertiserResponse(
       : "Enter a positive whole number of retention hours.";
   }
   if (step === "objective") {
-    return ["start_bot", "complete_interaction", "advertiser_action"].includes(input)
+    return input === "start_bot"
       ? { key: step, value: input }
-      : "Choose start_bot, complete_interaction, or advertiser_action.";
+      : "The only supported Bot campaign objective is start_bot.";
   }
   if (step === "budget_usd") {
     const parsed = Number(input);

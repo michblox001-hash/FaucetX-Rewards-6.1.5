@@ -22,6 +22,7 @@ test('accepts supported Telegram bot URLs and retains one affiliate value', () =
     url: 'https://t.me/RewardsBot?start=partner_123',
     affiliateReference: 'partner_123',
   });
+  assert.equal(parseTelegramBotLink('https://t.me/YourBotUsername')?.username, 'YourBotUsername');
 });
 
 test('rejects unsupported, ambiguous, or overlong Telegram links', () => {

@@ -556,7 +556,7 @@ async function taskAndCampaign(taskId: string) {
     throw Object.assign(new Error("Telegram Channel campaign not found."), { status: 404 });
   }
   const { data: campaign, error: campaignError } = await supabase.from("telegram_channel_campaigns")
-    .select("task_id, channel_url, channel_chat_id, retention_hours, retention_required, pricing_snapshot,campaign_type,bot_integration_id,funding_source")
+    .select("task_id, channel_url, channel_chat_id, retention_hours, retention_required, pricing_snapshot,campaign_type,bot_integration_id,verification_method,funding_source")
     .eq("task_id", taskId)
     .maybeSingle();
   if (campaignError) throw new Error("Unable to load Telegram Channel campaign configuration.");
@@ -993,7 +993,10 @@ Deno.serve(async (req: Request) => {
       if (platformSponsored) await requireSuperAdmin(user.id);
       if (managementAction === "approve") {
         if (campaign.campaign_type === "bot") {
-          if (!campaign.bot_integration_id) throw new Error("Campaign bot integration is missing.");
+          if (
+            campaign.verification_method !== "forwarded_message" &&
+            !campaign.bot_integration_id
+          ) throw new Error("Campaign bot integration is missing.");
           const { data, error } = await supabase.rpc(
             platformSponsored
               ? "approve_admin_sponsored_telegram_bot_campaign"
@@ -1001,7 +1004,7 @@ Deno.serve(async (req: Request) => {
             {
             p_task_id: taskId,
             p_admin_user_id: user.id,
-            p_integration_id: campaign.bot_integration_id,
+            p_integration_id: campaign.bot_integration_id ?? null,
             },
           );
           if (error) throw new Error(error.message);
@@ -1035,7 +1038,10 @@ Deno.serve(async (req: Request) => {
         return json(object(data));
       }
       if (managementAction === "resume") {
-        if (campaign.campaign_type === "bot") {
+        if (
+          campaign.campaign_type === "bot" &&
+          campaign.verification_method !== "forwarded_message"
+        ) {
           const { data, error } = await supabase.from("telegram_bot_integrations")
             .select("id,status,last_tested_at")
             .eq("id", campaign.bot_integration_id)
@@ -1045,6 +1051,7 @@ Deno.serve(async (req: Request) => {
             throw new Error("Advertiser bot integration must be active and tested before resuming.");
           }
         } else if (campaign.campaign_type === "group") {
+          if (!campaign.channel_chat_id) throw new Error("Campaign group chat ID is missing.");
           await verifyBotGroupAdmin(campaign.channel_chat_id);
         } else {
           const channel = publicChannel(campaign.channel_url);

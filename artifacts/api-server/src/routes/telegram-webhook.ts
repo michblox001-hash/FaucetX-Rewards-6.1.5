@@ -32,6 +32,7 @@ import {
   handleTelegramAdvertiserWizardCallback,
 } from "../lib/telegram-advertiser-wizard.js";
 import {
+  handleTelegramForwardedBotProof,
   handleTelegramTaskCallback,
   handleTelegramTaskPhoto,
   handleTelegramTaskText,
@@ -53,6 +54,36 @@ const supabase = supabaseUrl && serviceRoleKey
 
 type TelegramUser = { id: number };
 type TelegramChat = { id: number; type: string };
+type TelegramForwardOrigin =
+  | {
+      type: "user";
+      date: number;
+      sender_user: TelegramUser & {
+        is_bot: boolean;
+        username?: string;
+      };
+    }
+  | {
+      type: "hidden_user";
+      date: number;
+      sender_user_name: string;
+      sender_user?: never;
+    }
+  | {
+      type: "chat";
+      date: number;
+      sender_chat: TelegramChat & { title?: string; username?: string };
+      author_signature?: string;
+      sender_user?: never;
+    }
+  | {
+      type: "channel";
+      date: number;
+      chat: TelegramChat & { title?: string; username?: string };
+      message_id: number;
+      author_signature?: string;
+      sender_user?: never;
+    };
 type TelegramMessage = {
   message_id: number;
   date?: number;
@@ -61,6 +92,7 @@ type TelegramMessage = {
   text?: string;
   caption?: string;
   photo?: Array<{ file_id: string; file_size?: number }>;
+  forward_origin?: TelegramForwardOrigin;
 };
 type TelegramCallback = { id: string; from: TelegramUser; data?: string; message?: TelegramMessage };
 type TelegramUpdate = {
@@ -641,6 +673,10 @@ router.post("/telegram/webhook", async (req, res) => {
         { messageText: messageText ?? "" },
       )
     ) {
+      res.json({ ok: true });
+      return;
+    }
+    if (await handleTelegramForwardedBotProof(message, update.update_id ?? -1)) {
       res.json({ ok: true });
       return;
     }

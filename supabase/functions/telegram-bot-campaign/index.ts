@@ -262,11 +262,9 @@ async function submitTelegramWizard(req: Request, body: JsonObject): Promise<Res
   }
   const draft = object(wizard.draft);
   const botLink = parseTelegramBotLink(draft.destination_url);
-  const integrationId = text(draft.integration_id, 64);
-  if (!botLink || !integrationId) {
-    return json({ success: false, error: "A valid advertiser Bot link and integration are required." }, 400);
+  if (!botLink || draft.objective !== "start_bot") {
+    return json({ success: false, error: "A valid public Bot link and the supported start_bot objective are required." }, 400);
   }
-  const integration = await requireCampaignIntegration(advertiser.id, integrationId, botLink);
   let data: JsonObject;
   try {
     data = object(await rpc("submit_telegram_advertiser_wizard", {
@@ -276,9 +274,7 @@ async function submitTelegramWizard(req: Request, body: JsonObject): Promise<Res
       p_verified_chat_id: null,
       p_verified_destination_url: botLink.url,
       p_bot_username: botLink.username,
-      p_affiliate_tracking_status: botLink.affiliateReference
-        ? integration.affiliate_tracking_status
-        : "not_configured",
+      p_affiliate_tracking_status: "not_configured",
     }));
   } catch {
     return json({
@@ -415,7 +411,6 @@ async function handleUserAction(action: string, body: JsonObject, req: Request):
 
   if (action === "submit" || action === "admin_submit") {
     const adminSponsored = action === "admin_submit";
-    let advertiserId: string;
     if (adminSponsored) {
       await requireSuperAdmin(user.id);
       const sponsor = object(await rpc("get_admin_telegram_campaign_sponsor_context", {
@@ -424,17 +419,13 @@ async function handleUserAction(action: string, body: JsonObject, req: Request):
       if (typeof sponsor.advertiser_id !== "string") {
         throw new Error("Platform sponsor advertiser account is unavailable.");
       }
-      advertiserId = sponsor.advertiser_id;
     } else {
-      const advertiser = await requireAdvertiser(user.id);
-      advertiserId = advertiser.id;
+      await requireAdvertiser(user.id);
     }
     const title = text(body.title, 80);
     const description = text(body.description, 300);
     const instructions = text(body.instructions, 1000);
-    const actionDescription = text(body.action_description, 500);
     const botLink = parseTelegramBotLink(body.bot_url);
-    const integrationId = text(body.integration_id, 64);
     const objective = text(body.objective, 32);
     const budget = Number(body.budget_usd);
     const advertiserCpcUsd = adminSponsored ? null : Number(body.cpc_usd);
@@ -446,18 +437,8 @@ async function handleUserAction(action: string, body: JsonObject, req: Request):
     if (!title || title.length < 3 || !description || description.length < 10 || !instructions || instructions.length < 3) {
       return json({ success: false, error: "Campaign title, description, and instructions are required." }, 400);
     }
-    if (!botLink || !integrationId || !["start_bot", "complete_interaction", "advertiser_action"].includes(objective ?? "")) {
-      return json({ success: false, error: "Choose a valid advertiser bot link, verified integration, and campaign objective." }, 400);
-    }
-    if (objective === "advertiser_action" && (!actionDescription || actionDescription.length < 3)) {
-      return json({ success: false, error: "Describe the advertiser-defined action." }, 400);
-    }
-    const supportsAffiliate = body.affiliate_tracking_supported === true;
-    if (botLink.affiliateReference && !supportsAffiliate) {
-      return json({
-        success: false,
-        error: "This link includes affiliate attribution. Confirm that your integration will apply the provided affiliate reference, or use a link without an affiliate code.",
-      }, 400);
+    if (!botLink || objective !== "start_bot") {
+      return json({ success: false, error: "Choose a valid public advertiser Bot link and the supported start_bot objective." }, 400);
     }
     if (!Number.isFinite(budget) || budget <= 0 ||
       Math.abs(budget * 100_000_000 - Math.round(budget * 100_000_000)) >= 1e-6 ||
@@ -512,7 +493,6 @@ async function handleUserAction(action: string, body: JsonObject, req: Request):
     if (body.expires_at && (!expiresAt || !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= Date.now())) {
       return json({ success: false, error: "Campaign end date must be in the future." }, 400);
     }
-    const integration = await requireCampaignIntegration(advertiserId, integrationId, botLink);
     const { data, error } = await supabase.rpc(
       adminSponsored
         ? "create_admin_sponsored_telegram_bot_campaign"
@@ -521,15 +501,15 @@ async function handleUserAction(action: string, body: JsonObject, req: Request):
       ...(adminSponsored
         ? { p_admin_user_id: user.id }
         : { p_advertiser_user_id: user.id }),
-      p_integration_id: integration.id,
+      p_integration_id: null,
       p_title: title,
       p_description: description,
       p_bot_url: botLink.url,
       p_bot_username: botLink.username,
       p_instructions: instructions,
       p_objective: objective,
-      p_action_description: actionDescription,
-      p_affiliate_tracking_status: botLink.affiliateReference ? "supported" : "not_configured",
+      p_action_description: null,
+      p_affiliate_tracking_status: "not_configured",
       p_budget_usd: budget,
       ...(!adminSponsored ? {
         p_advertiser_cpc_usd: advertiserCpcUsd,
@@ -557,6 +537,39 @@ async function handleUserAction(action: string, body: JsonObject, req: Request):
     if (!/^[0-9]{1,20}$/.test(telegramUserId)) {
       return json({ success: false, error: "Your linked Telegram identity is invalid." }, 409);
     }
+    const { data: campaign, error: campaignError } = await supabase
+      .from("telegram_channel_campaigns")
+      .select("verification_method")
+      .eq("task_id", taskId)
+      .eq("campaign_type", "bot")
+      .maybeSingle();
+    if (campaignError) throw new Error("Unable to load Bot campaign verification settings.");
+    if (!campaign) return json({ success: false, error: "Bot campaign was not found." }, 404);
+    if (campaign.verification_method === "forwarded_message") {
+      const result = object(await rpc("start_telegram_bot_forwarded_campaign_session", {
+        p_user_id: user.id,
+        p_task_id: taskId,
+        p_country_code: text(body.country_code, 2) || null,
+        p_device_type: text(body.device_type, 16) || null,
+        p_telegram_user_id: telegramUserId,
+      }));
+      if (result.success !== true || typeof result.session_id !== "string") {
+        return json({
+          success: false,
+          error: typeof result.error === "string" ? result.error : "Could not start this campaign.",
+          error_code: result.error_code,
+        }, 409);
+      }
+      return json({
+        success: true,
+        session_id: result.session_id,
+        expires_at: result.expires_at,
+        bot_url: result.bot_url,
+        bot_username: result.bot_username,
+        verification_method: "forwarded_message",
+        status: "created",
+      });
+    }
     const referralToken = randomOpaqueToken(24);
     const code = randomVerificationCode();
     if (!encryptionKey) throw new Error("BOT_INTEGRATION_ENCRYPTION_KEY is not configured.");
@@ -565,8 +578,8 @@ async function handleUserAction(action: string, body: JsonObject, req: Request):
     const result = object(await rpc("start_telegram_bot_campaign_session", {
       p_user_id: user.id,
       p_task_id: taskId,
-      p_country_code: text(body.country_code, 2),
-      p_device_type: text(body.device_type, 16),
+      p_country_code: text(body.country_code, 2) || null,
+      p_device_type: text(body.device_type, 16) || null,
       p_telegram_user_id: telegramUserId,
       p_referral_token_hash: await sha256Hex(referralToken),
       p_referral_token_ciphertext: encryptedToken.ciphertext,
@@ -605,6 +618,31 @@ async function handleUserAction(action: string, body: JsonObject, req: Request):
       p_user_id: user.id,
       p_session_id: sessionId,
     }));
+    if (result.verification_method === "forwarded_message") {
+      const expiresAt = typeof result.expires_at === "string"
+        ? Date.parse(result.expires_at)
+        : NaN;
+      if (
+        result.campaign_status !== "active" ||
+        !Number.isFinite(expiresAt) ||
+        expiresAt <= Date.now() ||
+        ["expired", "rejected", "rewarded", "verified"].includes(String(result.status)) ||
+        !["in_progress", "verification", "verification_failed"].includes(String(result.task_session_status)) ||
+        typeof result.bot_url !== "string"
+      ) {
+        return json({ success: false, error: "This Bot campaign session is no longer active." }, 409);
+      }
+      return json({
+        success: true,
+        session_id: result.session_id,
+        expires_at: result.expires_at,
+        bot_url: result.bot_url,
+        bot_username: result.bot_username,
+        verification_method: "forwarded_message",
+        status: result.status,
+        task_session_status: result.task_session_status,
+      });
+    }
     if (result.campaign_status !== "active" || typeof result.expires_at !== "string" ||
       ["expired", "rejected", "rewarded", "verified"].includes(String(result.status)) ||
       !["in_progress", "verification", "verification_failed"].includes(String(result.task_session_status)) ||
@@ -636,7 +674,20 @@ async function handleUserAction(action: string, body: JsonObject, req: Request):
   if (action === "submit_code") {
     const sessionId = text(body.session_id, 64);
     const code = normalizeVerificationCode(body.code);
-    if (!sessionId || !code) return json({ success: false, error: "Enter the verification code in FX-XXXXXX format." }, 400);
+    if (!sessionId) return json({ success: false, error: "Task session is required." }, 400);
+    const session = object(await rpc("get_telegram_bot_campaign_session", {
+      p_user_id: user.id,
+      p_session_id: sessionId,
+    }));
+    if (session.verification_method === "forwarded_message") {
+      return json({
+        success: false,
+        status: "pending",
+        error_code: "forwarded_message_required",
+        error: "Forward an actual message from the advertiser's bot instead of entering a code.",
+      }, 409);
+    }
+    if (!code) return json({ success: false, error: "Enter the verification code in FX-XXXXXX format." }, 400);
     if (!encryptionKey) throw new Error("BOT_INTEGRATION_ENCRYPTION_KEY is not configured.");
     const result = object(await rpc("submit_telegram_bot_campaign_code", {
       p_session_id: sessionId,
@@ -873,6 +924,39 @@ async function handleTelegramTaskAction(
     if (!taskId || !/^[0-9a-f-]{36}$/i.test(taskId)) {
       return json({ success: false, error: "A valid Bot campaign is required." }, 400);
     }
+    const { data: campaign, error: campaignError } = await supabase
+      .from("telegram_channel_campaigns")
+      .select("verification_method")
+      .eq("task_id", taskId)
+      .eq("campaign_type", "bot")
+      .maybeSingle();
+    if (campaignError) throw new Error("Unable to load Bot campaign verification settings.");
+    if (!campaign) return json({ success: false, error: "Bot campaign was not found." }, 404);
+    if (campaign.verification_method === "forwarded_message") {
+      const result = object(await rpc("start_telegram_bot_forwarded_campaign_session", {
+        p_user_id: profile.id,
+        p_task_id: taskId,
+        p_country_code: text(body.country_code, 2) || null,
+        p_device_type: text(body.device_type, 16) || null,
+        p_telegram_user_id: telegramUserId,
+      }));
+      if (result.success !== true || typeof result.session_id !== "string") {
+        return json({
+          success: false,
+          error: typeof result.error === "string" ? result.error : "Could not start this campaign.",
+          error_code: result.error_code,
+        }, 409);
+      }
+      return json({
+        success: true,
+        session_id: result.session_id,
+        expires_at: result.expires_at,
+        bot_url: result.bot_url,
+        bot_username: result.bot_username,
+        verification_method: "forwarded_message",
+        status: "created",
+      });
+    }
     const referralToken = randomOpaqueToken(24);
     const code = randomVerificationCode();
     if (!encryptionKey) throw new Error("BOT_INTEGRATION_ENCRYPTION_KEY is not configured.");
@@ -924,6 +1008,28 @@ async function handleTelegramTaskAction(
       p_session_id: sessionId,
     }));
     const expiresAt = typeof result.expires_at === "string" ? Date.parse(result.expires_at) : NaN;
+    if (result.verification_method === "forwarded_message") {
+      if (
+        result.campaign_status !== "active" ||
+        !Number.isFinite(expiresAt) ||
+        expiresAt <= Date.now() ||
+        ["expired", "rejected", "rewarded", "verified"].includes(String(result.status)) ||
+        !["in_progress", "verification", "verification_failed"].includes(String(result.task_session_status)) ||
+        typeof result.bot_url !== "string"
+      ) {
+        return json({ success: false, error: "This Bot campaign session is no longer active." }, 409);
+      }
+      return json({
+        success: true,
+        session_id: result.session_id,
+        expires_at: result.expires_at,
+        bot_url: result.bot_url,
+        bot_username: result.bot_username,
+        verification_method: "forwarded_message",
+        status: result.status,
+        task_session_status: result.task_session_status,
+      });
+    }
     if (result.campaign_status !== "active" || !Number.isFinite(expiresAt) ||
       expiresAt <= Date.now() ||
       ["expired", "rejected", "rewarded", "verified"].includes(String(result.status)) ||
@@ -959,9 +1065,22 @@ async function handleTelegramTaskAction(
 
   const sessionId = text(body.session_id, 64);
   const code = normalizeVerificationCode(body.code);
-  if (!sessionId || !/^[0-9a-f-]{36}$/i.test(sessionId) || !code) {
+  if (!sessionId || !/^[0-9a-f-]{36}$/i.test(sessionId)) {
     return json({ success: false, error: "Enter the verification code in FX-XXXXXX format." }, 400);
   }
+  const session = object(await rpc("get_telegram_bot_campaign_session", {
+    p_user_id: profile.id,
+    p_session_id: sessionId,
+  }));
+  if (session.verification_method === "forwarded_message") {
+    return json({
+      success: false,
+      status: "pending",
+      error_code: "forwarded_message_required",
+      error: "Forward an actual message from the advertiser's bot instead of entering a code.",
+    }, 409);
+  }
+  if (!code) return json({ success: false, error: "Enter the verification code in FX-XXXXXX format." }, 400);
   if (!encryptionKey) throw new Error("BOT_INTEGRATION_ENCRYPTION_KEY is not configured.");
   const result = object(await rpc("submit_telegram_bot_campaign_code", {
     p_session_id: sessionId,
