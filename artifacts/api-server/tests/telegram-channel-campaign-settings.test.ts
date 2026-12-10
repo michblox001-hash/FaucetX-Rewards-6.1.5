@@ -7,8 +7,12 @@ const defaults = {
   telegram_channel_user_reward_usd: 0.0056,
   telegram_channel_base_commission_usd: 0.00239,
   telegram_channel_geography_surcharge_usd: 0.0015,
+  telegram_chat_minimum_cpc_usd: 0.005,
+  telegram_chat_platform_charge_usd: 0.00239,
+  telegram_bot_minimum_cpc_usd: 0.005,
+  telegram_bot_platform_charge_usd: 0.00239,
   telegram_channel_default_retention_hours: 48,
-  telegram_channel_min_budget_usd: 0.799,
+  minimum_campaign_budget_usd: 0.1,
   telegram_channel_max_budget_usd: 10000,
   telegram_channel_min_participants: 100,
   telegram_channel_max_participants: 1_000_000,
@@ -44,5 +48,33 @@ test("rejects prices with unsupported precision and invalid retention limits", (
       telegram_channel_default_retention_hours: 721,
     }) ?? "",
     /Default retention must be inside/,
+  );
+});
+
+test("accepts the configured minimum campaign budget and rejects invalid admin updates", () => {
+  assert.equal(validateTelegramChannelCampaignSettings({
+    ...defaults,
+    minimum_campaign_budget_usd: 1,
+  }), null);
+  assert.match(
+    validateTelegramChannelCampaignSettings({
+      ...defaults,
+      minimum_campaign_budget_usd: 0,
+    }) ?? "",
+    /minimum_campaign_budget_usd must be a positive USD amount/,
+  );
+  assert.match(
+    validateTelegramChannelCampaignSettings({
+      ...defaults,
+      minimum_campaign_budget_usd: 0.100000001,
+    }) ?? "",
+    /at most eight decimal places/,
+  );
+  assert.match(
+    validateTelegramChannelCampaignSettings({
+      ...defaults,
+      minimum_campaign_budget_usd: 10001,
+    }) ?? "",
+    /Maximum campaign budget must be at least the minimum/,
   );
 });

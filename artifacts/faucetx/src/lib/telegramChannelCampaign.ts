@@ -166,3 +166,87 @@ export function quoteTelegramAdvertiserCampaign(
       && maxParticipants <= settings.telegram_channel_max_participants,
   };
 }
+
+export function campaignSubmissionFailureMessage(
+  result: Record<string, unknown>,
+): string | null {
+  const code = result.error_code;
+  if (code === 'minimum_campaign_budget_not_met') {
+    const minimum = Number(result.minimum_campaign_budget_usd);
+    const entered = Number(result.entered_budget_usd);
+    if (!Number.isFinite(minimum) || minimum <= 0 || !Number.isFinite(entered) || entered < 0) return null;
+    return [
+      '⚠️ MINIMUM CAMPAIGN BUDGET NOT MET',
+      '',
+      `The minimum campaign budget is $${minimum.toFixed(2)} USD.`,
+      '',
+      `Your entered budget: $${entered.toFixed(2)} USD.`,
+      '',
+      `Please enter a campaign budget of at least $${minimum.toFixed(2)} USD to continue.`,
+    ].join('\n');
+  }
+
+  if (code === 'insufficient_advertising_balance') {
+    const required = Number(result.required_campaign_budget_usd);
+    const available = Number(result.available_advertising_balance_usd);
+    if (!Number.isFinite(required) || !Number.isFinite(available) || required <= available || available < 0) return null;
+    const additional = required - available;
+    return [
+      '⚠️ INSUFFICIENT ADVERTISING BALANCE',
+      '',
+      'Your advertising balance is insufficient to fund this campaign.',
+      '',
+      `Required campaign budget: $${required.toFixed(2)} USD`,
+      `Available advertising balance: $${available.toFixed(2)} USD`,
+      `Additional amount required: $${additional.toFixed(2)} USD`,
+      '',
+      `Please recharge your Advertising Balance with at least $${additional.toFixed(2)} USD and try submitting your campaign again.`,
+    ].join('\n');
+  }
+  return null;
+}
+
+export function campaignBudgetMeetsMinimum(budget: number, minimum: number): boolean {
+  return Number.isFinite(budget) && Number.isFinite(minimum) && minimum > 0 && budget >= minimum;
+}
+
+type SubmissionStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+export async function getCampaignSubmissionRequestId(
+  scope: string,
+  payload: unknown,
+  storage: SubmissionStorage = window.sessionStorage,
+): Promise<string> {
+  const serialized = JSON.stringify({ scope, payload });
+  if (serialized === undefined) throw new Error('Unable to prepare a safe campaign submission request.');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(serialized));
+  const fingerprint = [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+  const storageKey = `faucetx:telegram-campaign-submission:${scope}`;
+  const existing = storage.getItem(storageKey);
+  if (existing) {
+    try {
+      const saved = JSON.parse(existing) as { fingerprint?: unknown; requestId?: unknown };
+      if (
+        saved.fingerprint === fingerprint &&
+        typeof saved.requestId === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saved.requestId)
+      ) {
+        return saved.requestId;
+      }
+    } catch {
+      storage.removeItem(storageKey);
+    }
+  }
+  const requestId = crypto.randomUUID();
+  storage.setItem(storageKey, JSON.stringify({ fingerprint, requestId }));
+  return requestId;
+}
+
+export function clearCampaignSubmissionRequestId(
+  scope: string,
+  storage: SubmissionStorage = window.sessionStorage,
+): void {
+  storage.removeItem(`faucetx:telegram-campaign-submission:${scope}`);
+}

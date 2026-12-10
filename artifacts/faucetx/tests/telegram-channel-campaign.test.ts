@@ -3,6 +3,10 @@ import test from 'node:test';
 import {
   normalizePublicTelegramChannel,
   normalizeTelegramGroupTarget,
+  campaignSubmissionFailureMessage,
+  campaignBudgetMeetsMinimum,
+  clearCampaignSubmissionRequestId,
+  getCampaignSubmissionRequestId,
   quoteTelegramAdvertiserCampaign,
   quoteTelegramChannelCampaign,
 } from '../src/lib/telegramChannelCampaign.ts';
@@ -89,6 +93,71 @@ test('displays fractional CPC pricing without rounding away the configured preci
   assert.equal(formatUSDPricing(0.00799), '$0.00799');
   assert.equal(formatUSDPricing(0.00949), '$0.00949');
   assert.equal(formatUSDPricing(0.0056), '$0.00560');
+});
+
+test('formats only authoritative minimum-budget and insufficient-balance outcomes', () => {
+  const belowMinimum = campaignSubmissionFailureMessage({
+    error_code: 'minimum_campaign_budget_not_met',
+    minimum_campaign_budget_usd: 0.1,
+    entered_budget_usd: 0.05,
+  });
+  assert.match(belowMinimum ?? '', /minimum campaign budget is \$0\.10 USD/);
+  assert.match(belowMinimum ?? '', /Your entered budget: \$0\.05 USD/);
+
+  const cases = [
+    [0, '$7.99'],
+    [3, '$4.99'],
+  ] as const;
+  for (const [available, shortfall] of cases) {
+    const message = campaignSubmissionFailureMessage({
+      error_code: 'insufficient_advertising_balance',
+      required_campaign_budget_usd: 7.99,
+      available_advertising_balance_usd: available,
+    });
+    assert.ok(message?.includes(`Additional amount required: ${shortfall} USD`));
+  }
+  assert.equal(campaignSubmissionFailureMessage({
+    error_code: 'insufficient_advertising_balance',
+    required_campaign_budget_usd: 7.99,
+    available_advertising_balance_usd: 7.99,
+  }), null);
+  assert.equal(campaignSubmissionFailureMessage({
+    error_code: 'insufficient_advertising_balance',
+    required_campaign_budget_usd: 7.99,
+    available_advertising_balance_usd: 10,
+  }), null);
+  assert.equal(campaignSubmissionFailureMessage({
+    error_code: 'database_error',
+    required_campaign_budget_usd: 7.99,
+    available_advertising_balance_usd: 0,
+  }), null);
+});
+
+test('budget minimum validation accepts the boundary and uses updated settings', () => {
+  assert.equal(campaignBudgetMeetsMinimum(0.05, 0.1), false);
+  assert.equal(campaignBudgetMeetsMinimum(0.09, 0.1), false);
+  assert.equal(campaignBudgetMeetsMinimum(0.1, 0.1), true);
+  assert.equal(campaignBudgetMeetsMinimum(1, 0.1), true);
+  assert.equal(campaignBudgetMeetsMinimum(0.99, 1), false);
+  assert.equal(campaignBudgetMeetsMinimum(1, 1), true);
+  assert.equal(campaignBudgetMeetsMinimum(1, Number.NaN), false);
+});
+
+test('campaign submission request IDs are stable for retries and rotate when inputs change', async () => {
+  const entries = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => entries.set(key, value),
+    removeItem: (key: string) => entries.delete(key),
+  };
+  const first = await getCampaignSubmissionRequestId('advertiser:channel', { budget_usd: 7.99 }, storage);
+  const retry = await getCampaignSubmissionRequestId('advertiser:channel', { budget_usd: 7.99 }, storage);
+  assert.equal(retry, first);
+
+  const changed = await getCampaignSubmissionRequestId('advertiser:channel', { budget_usd: 8.00 }, storage);
+  assert.notEqual(changed, first);
+  clearCampaignSubmissionRequestId('advertiser:channel', storage);
+  assert.equal(entries.size, 0);
 });
 
 test('reports budgets below the configured participant minimum as invalid', () => {

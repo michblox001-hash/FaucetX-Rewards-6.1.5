@@ -1,6 +1,10 @@
 type CampaignType = "channel" | "group" | "bot";
 type JsonRecord = Record<string, unknown>;
 
+export function campaignBudgetMeetsMinimum(budget: number, minimum: number): boolean {
+  return Number.isFinite(budget) && Number.isFinite(minimum) && minimum > 0 && budget >= minimum;
+}
+
 export const telegramAdvertiserSteps: Record<CampaignType, readonly string[]> = {
   channel: ["title", "description", "destination_url", "instructions", "retention_hours", "budget_usd", "cpc_usd", "daily_budget_usd", "countries", "devices", "expires_at", "verify_admin", "review"],
   group: ["title", "description", "destination_url", "group_chat_id", "instructions", "retention_hours", "budget_usd", "cpc_usd", "daily_budget_usd", "countries", "devices", "expires_at", "verify_admin", "review"],

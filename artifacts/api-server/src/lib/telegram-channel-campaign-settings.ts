@@ -52,13 +52,19 @@ export function validateTelegramChannelCampaignSettings(
     if (charge >= minimum) return `${label} platform charge must be less than the minimum CPC.`;
   }
 
-  for (const key of ['telegram_channel_min_budget_usd', 'telegram_channel_max_budget_usd'] as const) {
+  for (const key of ['minimum_campaign_budget_usd', 'telegram_channel_max_budget_usd'] as const) {
     const value = Number(settings[key]);
     if (settings[key] === null || settings[key] === '' || !Number.isFinite(value) || value <= 0 || value > 1_000_000_000) {
       return `${key} must be a positive USD amount.`;
     }
   }
-  if (Number(settings.telegram_channel_max_budget_usd) < Number(settings.telegram_channel_min_budget_usd)) {
+  if (
+    Math.abs(Number(settings.minimum_campaign_budget_usd) * 100_000_000 -
+      Math.round(Number(settings.minimum_campaign_budget_usd) * 100_000_000)) > 1e-5
+  ) {
+    return 'Minimum campaign budget must have at most eight decimal places.';
+  }
+  if (Number(settings.telegram_channel_max_budget_usd) < Number(settings.minimum_campaign_budget_usd)) {
     return 'Maximum campaign budget must be at least the minimum campaign budget.';
   }
 

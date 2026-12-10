@@ -18,6 +18,11 @@ import {
   telegramEarningAdsMaintenanceResponse,
 } from "../lib/telegram-feature-access.js";
 import {
+  telegramBotAdminMenu,
+  telegramBotAdminModeEnabled,
+  telegramBotUserReplyKeyboard,
+} from "../lib/telegram-bot-admin-mode.js";
+import {
   newTelegramCampaignRequestId,
   safeTelegramCampaignDiagnosticLog,
   telegramCampaignDiagnostic,
@@ -102,11 +107,7 @@ type TelegramUpdate = {
   message_reaction?: unknown;
 };
 
-const replyKeyboard = {
-  keyboard: [["💰 Balance", "👥 Referral"], ["💸 Start Earning", "📊 Ads"], ["🏠 Home"]],
-  resize_keyboard: true as const,
-  is_persistent: true as const,
-};
+const replyKeyboard = telegramBotUserReplyKeyboard;
 
 class TelegramBotStartTrackingError extends Error {}
 
@@ -666,6 +667,30 @@ router.post("/telegram/webhook", async (req, res) => {
     }
 
     const messageText = message.text?.trim();
+    const botAdminCommand = messageText?.split(/\s+/)[0]?.toLowerCase().split("@")[0];
+    if (botAdminCommand === "/botadmin") {
+      if (!await telegramBotAdminModeEnabled(message.from!.id)) {
+        await sendTelegramMessage(message.chat.id, "Bot Admin Mode is unavailable.", {
+          replyMarkup: replyKeyboard,
+        });
+        res.json({ ok: true });
+        return;
+      }
+      if (messageText === "📊 Ads" && await telegramBotAdminModeEnabled(message.from!.id)) {
+        const adminMenu = telegramBotAdminMenu();
+        await sendTelegramMessage(message.chat.id, adminMenu.text, {
+          replyMarkup: adminMenu.replyMarkup,
+        });
+        res.json({ ok: true });
+        return;
+      }
+      const adminMenu = telegramBotAdminMenu();
+      await sendTelegramMessage(message.chat.id, adminMenu.text, {
+        replyMarkup: adminMenu.replyMarkup,
+      });
+      res.json({ ok: true });
+      return;
+    }
     if (
       await restrictTelegramEarningAds(
         message.from!.id,

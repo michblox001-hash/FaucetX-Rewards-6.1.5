@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAdminClient } from "./supabaseAdmin.ts";
 import { parseTaskCallbackData } from "./telegram-task-format.ts";
+import { telegramBotAdminState } from "./telegram-bot-admin-mode.ts";
 
 type AdminClient = SupabaseClient;
 
@@ -88,6 +89,8 @@ function createTelegramEarningAdsAccessDependencies(
         .eq("user_id", profile.id)
         .maybeSingle();
       if (administratorError) throw new Error("Unable to verify Telegram administrator permissions.");
+      const botAdminState = await telegramBotAdminState(telegramId, admin);
+      if (botAdminState.isPrimary) return botAdminState.modeEnabled;
       return Boolean(administrator);
     },
     async readMaintenanceSetting() {

@@ -7,6 +7,10 @@ import type { Advertiser, PlatformSettings } from '../lib/types';
 import {
   normalizePublicTelegramChannel,
   normalizeTelegramGroupTarget,
+  campaignSubmissionFailureMessage,
+  campaignBudgetMeetsMinimum,
+  clearCampaignSubmissionRequestId,
+  getCampaignSubmissionRequestId,
   quoteTelegramAdvertiserCampaign,
   quoteTelegramChannelCampaign,
 } from '../lib/telegramChannelCampaign';
@@ -132,7 +136,11 @@ export function TelegramChannelCampaignEditor({
         ? { ...publicChannel, kind: 'public' as const, isPrivate: false as const }
         : null;
     })();
-  const minBudget = settings?.telegram_channel_min_budget_usd ?? 0;
+  const minBudget = settings
+    ? !sponsoredMode && !isBotCampaign
+      ? settings.minimum_campaign_budget_usd
+      : settings.telegram_channel_min_budget_usd
+    : 0;
   const maxBudget = settings?.telegram_channel_max_budget_usd ?? 0;
   const minRetention = settings?.telegram_channel_min_retention_hours ?? 1;
   const maxRetention = settings?.telegram_channel_max_retention_hours ?? 720;
@@ -154,8 +162,11 @@ export function TelegramChannelCampaignEditor({
       ? 'Enter the group’s numeric Telegram chat ID (it usually starts with -100).' : null,
     instructions.trim().length < 3 || instructions.trim().length > 1000 ? 'Instructions must be 3–1,000 characters.' : null,
     retention < minRetention || retention > maxRetention ? `Retention must be ${minRetention}–${maxRetention} hours.` : null,
-    !Number.isFinite(parsedBudget) || parsedBudget < minBudget || parsedBudget > maxBudget
-      ? `Budget must be between ${formatUSD(minBudget)} and ${formatUSD(maxBudget)}.` : null,
+    settings && !campaignBudgetMeetsMinimum(parsedBudget, minBudget)
+      ? `⚠️ MINIMUM CAMPAIGN BUDGET NOT MET\n\nThe minimum campaign budget is $${minBudget.toFixed(2)} USD.\n\nYour entered budget: $${(Number.isFinite(parsedBudget) ? parsedBudget : 0).toFixed(2)} USD.\n\nPlease enter a campaign budget of at least $${minBudget.toFixed(2)} USD to continue.`
+      : settings && parsedBudget > maxBudget
+        ? `Budget cannot exceed ${formatUSD(maxBudget)}.`
+        : null,
     !sponsoredMode && (!Number.isFinite(parsedAdvertiserCpc) ||
       parsedAdvertiserCpc < minimumCpc ||
       !/^\d+(?:\.\d{1,5})?$/.test(advertiserCpc.trim()))
@@ -167,9 +178,8 @@ export function TelegramChannelCampaignEditor({
         parsedDailyBudget < (quote?.targetedCostUsd ?? Number.POSITIVE_INFINITY) ||
         !/^\d+(?:\.\d{1,8})?$/.test(dailyBudget.trim()))
       ? 'Daily budget must cover one completion and cannot exceed the total budget. Leave it blank for no daily limit.' : null,
-    parsedBudget > availableBudget ? sponsoredMode
-      ? 'Budget exceeds the available platform sponsor pool balance.'
-      : 'Budget exceeds the available advertiser balance.' : null,
+    sponsoredMode && parsedBudget > availableBudget
+      ? 'Budget exceeds the available platform sponsor pool balance.' : null,
     endsAt && Date.parse(endsAt) <= Date.now() ? 'Campaign end date must be in the future.' : null,
   ].filter((message): message is string => Boolean(message));
 
@@ -250,50 +260,65 @@ export function TelegramChannelCampaignEditor({
     setSubmitting(true);
     setErrorMessage(null);
     try {
+      const requestBody: Record<string, unknown> = {
+        action: sponsoredMode ? 'admin_submit' : isBotCampaign ? 'submit' : campaignType === 'group' ? 'submit_group' : 'submit',
+        campaign_type: campaignType,
+        title: title.trim(),
+        description: description.trim(),
+        channel_url: normalizedChannel?.url,
+        bot_url: normalizedBot?.url,
+        objective: botObjective,
+        action_description: botAction.trim(),
+        integration_id: integrationId,
+        affiliate_tracking_supported: selectedIntegration?.affiliate_tracking_status === 'supported',
+        group_chat_id: campaignType === 'group' ? groupChatId.trim() : undefined,
+        instructions: instructions.trim(),
+        retention_hours: retention,
+        budget_usd: parsedBudget,
+        ...(sponsoredMode ? {} : {
+          cpc_usd: parsedAdvertiserCpc,
+          daily_budget_usd: parsedDailyBudget,
+        }),
+        country_targeting: countries,
+        device_targeting: devices,
+        expires_at: endsAt ? new Date(endsAt).toISOString() : null,
+      };
+      const submissionScope = `${advertiser?.id ?? 'current'}:${campaignType}`;
+      if (!isBotCampaign && !sponsoredMode) {
+        requestBody.submission_request_id = await getCampaignSubmissionRequestId(submissionScope, requestBody);
+      }
       const { data, error } = await supabase.functions.invoke(
         isBotCampaign ? 'telegram-bot-campaign' : 'telegram-channel-campaign',
         {
-        body: {
-          action: sponsoredMode ? 'admin_submit' : isBotCampaign ? 'submit' : campaignType === 'group' ? 'submit_group' : 'submit',
-          campaign_type: campaignType,
-          title: title.trim(),
-          description: description.trim(),
-          channel_url: normalizedChannel?.url,
-          bot_url: normalizedBot?.url,
-          objective: botObjective,
-          action_description: botAction.trim(),
-          integration_id: integrationId,
-          affiliate_tracking_supported: selectedIntegration?.affiliate_tracking_status === 'supported',
-          group_chat_id: campaignType === 'group' ? groupChatId.trim() : undefined,
-          instructions: instructions.trim(),
-          retention_hours: retention,
-          budget_usd: parsedBudget,
-          ...(sponsoredMode ? {} : {
-            cpc_usd: parsedAdvertiserCpc,
-            daily_budget_usd: parsedDailyBudget,
-          }),
-          country_targeting: countries,
-          device_targeting: devices,
-          expires_at: endsAt ? new Date(endsAt).toISOString() : null,
+          body: requestBody,
         },
-      });
+      );
       if (error) throw new Error(error.message || 'Campaign submission failed.');
       const result = data && typeof data === 'object' ? data as Record<string, unknown> : {};
       if (result.success !== true) {
+        if (!isBotCampaign && !sponsoredMode) clearCampaignSubmissionRequestId(submissionScope);
+        const authoritativeFailure = campaignSubmissionFailureMessage(result);
+        if (authoritativeFailure) throw new Error(authoritativeFailure);
         throw new Error(typeof result.error === 'string' ? result.error : 'Campaign submission failed.');
       }
+      if (!isBotCampaign && !sponsoredMode) clearCampaignSubmissionRequestId(submissionScope);
       showToast(
         'success',
-        'Submitted for review',
-        sponsoredMode
+        result.duplicate === true ? 'Campaign already submitted' : 'Submitted for review',
+        result.duplicate === true
+          ? 'This campaign was already submitted. Check My Ads for its current status.'
+          : sponsoredMode
           ? `The campaign will go live after an administrator verifies the ${campaignType} and approves it. The budget will be reserved from the platform sponsor pool.`
           : `The campaign will go live after an administrator verifies the ${campaignType} and approves it.`,
       );
       onSaved();
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Campaign submission failed.';
-      setErrorMessage(message);
-      showToast('error', 'Campaign not submitted', message);
+      const guidance = !isBotCampaign && !sponsoredMode
+        ? `${message}\n\nIf the submission status is unclear, check My Ads before retrying. Retrying unchanged details reuses the same request ID.`
+        : message;
+      setErrorMessage(guidance);
+      showToast('error', 'Campaign not submitted', guidance);
     } finally {
       setSubmitting(false);
     }

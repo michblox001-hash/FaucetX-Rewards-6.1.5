@@ -18,6 +18,42 @@ export function escapeTelegramHtml(value: unknown): string {
   );
 }
 
+export function minimumCampaignBudgetMessage(minimum: number, entered: number): string {
+  return [
+    "⚠️ <b>MINIMUM CAMPAIGN BUDGET NOT MET</b>",
+    "",
+    `The minimum campaign budget is $${minimum.toFixed(2)} USD.`,
+    "",
+    `Your entered budget: $${entered.toFixed(2)} USD.`,
+    "",
+    `Please enter a campaign budget of at least $${minimum.toFixed(2)} USD to continue.`,
+  ].join("\n");
+}
+
+export function insufficientAdvertisingBalanceMessage(
+  required: number,
+  available: number,
+): string | null {
+  if (
+    !Number.isFinite(required) ||
+    !Number.isFinite(available) ||
+    required <= available ||
+    available < 0
+  ) return null;
+  const additional = required - available;
+  return [
+    "⚠️ <b>INSUFFICIENT ADVERTISING BALANCE</b>",
+    "",
+    "Your advertising balance is insufficient to fund this campaign.",
+    "",
+    `Required campaign budget: $${required.toFixed(2)} USD`,
+    `Available advertising balance: $${available.toFixed(2)} USD`,
+    `Additional amount required: $${additional.toFixed(2)} USD`,
+    "",
+    `Please recharge your Advertising Balance with at least $${additional.toFixed(2)} USD and try submitting your campaign again.`,
+  ].join("\n");
+}
+
 export function campaignStatusLabel(value: unknown): string {
   const labels: Record<string, string> = {
     draft: "Draft",
@@ -97,6 +133,9 @@ export function telegramAdvertiserSummary(
           `<b>Geography surcharge:</b> $${escapeHtml(pricing.geography_surcharge_usd)} per completion`,
           `<b>Targeted campaign cost:</b> $${escapeHtml(pricing.targeted_cost_usd)} per completion`,
           `<b>Minimum CPC:</b> $${escapeHtml(pricing.minimum_cpc_usd)}`,
+          ...(pricing.minimum_campaign_budget_usd !== undefined
+            ? [`<b>Minimum campaign budget:</b> $${escapeHtml(pricing.minimum_campaign_budget_usd)} USD`]
+            : []),
         ]
       : []),
     `<b>Expiry:</b> ${expiry}`,

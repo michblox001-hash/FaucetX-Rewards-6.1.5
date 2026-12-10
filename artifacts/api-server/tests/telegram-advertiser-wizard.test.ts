@@ -9,6 +9,7 @@ import {
   previousTelegramAdvertiserStep,
   skippedTelegramAdvertiserDraft,
   telegramAdvertiserSteps,
+  campaignBudgetMeetsMinimum,
 } from "../src/lib/telegram-advertiser-validation.ts";
 import {
   telegramAdvertiserCampaignDashboard,
@@ -16,6 +17,8 @@ import {
   telegramAdvertiserAdminVerificationMessage,
   telegramAdvertiserReviewKeyboard,
   telegramAdvertiserSummary,
+  insufficientAdvertisingBalanceMessage,
+  minimumCampaignBudgetMessage,
 } from "../src/lib/telegram-advertiser-format.ts";
 import { handleTelegramAdvertiserCampaignCallback } from "../src/lib/telegram-advertiser-callback.ts";
 import { parseTelegramBotLink } from "../../../supabase/functions/_shared/telegram-bot-campaign.ts";
@@ -69,6 +72,17 @@ test("campaign wizard validates destination, budget, retention and targeting inp
   assert.match(String(parseTelegramAdvertiserResponse("countries", "none")), /2-letter country codes/);
   assert.match(String(parseTelegramAdvertiserResponse("devices", "none")), /mobile, desktop/);
   assert.match(String(parseTelegramAdvertiserResponse("expires_at", "none")), /YYYY-MM-DD/);
+});
+
+test("Channel and Group budget thresholds follow the current economy setting", () => {
+  for (const minimum of [0.1, 1]) {
+    assert.equal(campaignBudgetMeetsMinimum(0.05, minimum), false);
+    assert.equal(campaignBudgetMeetsMinimum(0.09, minimum), false);
+    assert.equal(campaignBudgetMeetsMinimum(0.1, minimum), minimum === 0.1);
+    assert.equal(campaignBudgetMeetsMinimum(1, minimum), true);
+  }
+  assert.equal(campaignBudgetMeetsMinimum(1, 0), false);
+  assert.equal(campaignBudgetMeetsMinimum(Number.NaN, 0.1), false);
 });
 
 test("Bot destinations accept only canonical Bot links and normalize the username", () => {
@@ -148,6 +162,35 @@ test("admin verification prompt uses and safely escapes the configured FaucetX b
   assert.match(prompt, /membership status/);
   assert.match(prompt, /does not need permission to post/);
   assert.match(telegramAdvertiserAdminVerificationMessage("<bot>"), /&lt;bot&gt;/);
+});
+
+test("minimum campaign budget messages use current configured and entered amounts", () => {
+  for (const [minimum, entered, accepted] of [
+    [0.1, 0.05, false],
+    [0.1, 0.09, false],
+    [0.1, 0.1, true],
+    [0.1, 1, true],
+    [1, 0.99, false],
+    [1, 1, true],
+  ] as const) {
+    const message = minimumCampaignBudgetMessage(minimum, entered);
+    assert.equal(campaignBudgetMeetsMinimum(entered, minimum), accepted);
+    assert.ok(message.includes("MINIMUM CAMPAIGN BUDGET NOT MET"));
+    assert.ok(message.includes(`minimum campaign budget is $${minimum.toFixed(2)} USD`));
+    assert.ok(message.includes(`Your entered budget: $${entered.toFixed(2)} USD`));
+  }
+});
+
+test("insufficient-balance message is emitted only for an authoritative shortfall and formats cents", () => {
+  for (const [available, additional] of [[0, "7.99"], [3, "4.99"]] as const) {
+    const message = insufficientAdvertisingBalanceMessage(7.99, available);
+    assert.ok(message);
+    assert.ok(message.includes(`Additional amount required: $${additional} USD`));
+    assert.ok(message.includes("Required campaign budget: $7.99 USD"));
+  }
+  assert.equal(insufficientAdvertisingBalanceMessage(7.99, 7.99), null);
+  assert.equal(insufficientAdvertisingBalanceMessage(7.99, 10), null);
+  assert.equal(insufficientAdvertisingBalanceMessage(Number.NaN, 0), null);
 });
 
 test("campaign summary is HTML-formatted, escapes advertiser content, and marks optional fields", () => {

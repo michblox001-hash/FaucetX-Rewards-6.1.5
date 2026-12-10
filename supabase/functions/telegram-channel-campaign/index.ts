@@ -218,7 +218,17 @@ async function requireInternalService(req: Request) {
   }
 }
 
-async function telegramWizardIdentity(telegramId: number) {
+async function telegramWizardIdentity(telegramId: number): Promise<{
+  profileId: string;
+  advertiserId: string;
+  adminTest: false;
+}>;
+async function telegramWizardIdentity(telegramId: number, allowAdminTest: true): Promise<{
+  profileId: string;
+  advertiserId: string | null;
+  adminTest: boolean;
+}>;
+async function telegramWizardIdentity(telegramId: number, allowAdminTest = false) {
   const { data: profile, error: profileError } = await supabase.from("profiles")
     .select("id").eq("telegram_id", telegramId).maybeSingle();
   if (profileError) throw Object.assign(new Error(profileError.message), {
@@ -236,10 +246,37 @@ async function telegramWizardIdentity(telegramId: number) {
     database_message: advertiserError.message,
     stage: "advertiser_lookup",
   });
-  if (!advertiser || advertiser.status !== "active") {
+  let adminTest = false;
+  if (allowAdminTest) {
+    const { data: adminState, error: adminStateError } = await supabase.rpc(
+      "telegram_bot_admin_state_for_user",
+      { p_telegram_user_id: telegramId },
+    );
+    if (adminStateError || !adminState || typeof adminState !== "object" ||
+        Array.isArray(adminState) ||
+        typeof adminState["is_primary"] !== "boolean" ||
+        typeof adminState["mode_enabled"] !== "boolean") {
+      throw Object.assign(new Error("Unable to verify Bot Admin Mode for campaign verification."), {
+        stage: "bot_admin_authorization",
+      });
+    }
+    adminTest = adminState["is_primary"] && adminState["mode_enabled"];
+  }
+  if ((!advertiser || advertiser.status !== "active") && !adminTest) {
     throw Object.assign(new Error("An active advertiser account is required."), { status: 403 });
   }
-  return { profileId: profile.id as string, advertiserId: advertiser.id as string };
+  if (allowAdminTest) {
+    return {
+      profileId: profile.id as string,
+      advertiserId: advertiser?.status === "active" ? advertiser.id as string : null,
+      adminTest,
+    };
+  }
+  return {
+    profileId: profile.id as string,
+    advertiserId: advertiser!.id as string,
+    adminTest: false,
+  };
 }
 
 async function verifyTelegramWizardAdmin(req: Request, body: JsonObject): Promise<Response> {
@@ -249,16 +286,17 @@ async function verifyTelegramWizardAdmin(req: Request, body: JsonObject): Promis
   if (!Number.isSafeInteger(telegramId) || telegramId <= 0 || !wizardId) {
     return json({ success: false, error: "Telegram identity and campaign draft are required." }, 400);
   }
-  const identity = await telegramWizardIdentity(telegramId);
+  const identity = await telegramWizardIdentity(telegramId, true);
   const { data: wizard, error } = await supabase.from("telegram_advertiser_wizards")
-    .select("id,campaign_type,draft,status,step,version,expires_at")
+    .select("id,campaign_type,draft,status,step,version,expires_at,admin_test_mode")
     .eq("id", wizardId)
     .eq("profile_id", identity.profileId)
     .eq("telegram_user_id", telegramId)
     .eq("status", "collecting")
     .maybeSingle();
   if (error) throw new Error("Unable to load campaign draft.");
-  if (!wizard || new Date(wizard.expires_at).getTime() <= Date.now() ||
+  if (!wizard || Boolean(wizard.admin_test_mode) !== identity.adminTest ||
+      new Date(wizard.expires_at).getTime() <= Date.now() ||
       !["channel", "group"].includes(wizard.campaign_type) ||
       wizard.step !== "verify_admin" || !wizard.draft || typeof wizard.draft !== "object") {
     return json({ success: false, error: "This channel or group draft is not awaiting administrator verification." }, 409);
@@ -518,6 +556,32 @@ async function submitTelegramWizard(req: Request, body: JsonObject): Promise<Res
     }, 409);
   }
   const result = object(data);
+  if (
+    result.success === false &&
+    result.error_code === "minimum_campaign_budget_not_met" &&
+    Number.isFinite(Number(result.minimum_campaign_budget_usd)) &&
+    Number.isFinite(Number(result.entered_budget_usd))
+  ) {
+    return json({
+      success: false,
+      error_code: result.error_code,
+      minimum_campaign_budget_usd: Number(result.minimum_campaign_budget_usd),
+      entered_budget_usd: Number(result.entered_budget_usd),
+    });
+  }
+  if (
+    result.success === false &&
+    result.error_code === "insufficient_advertising_balance" &&
+    Number.isFinite(Number(result.required_campaign_budget_usd)) &&
+    Number.isFinite(Number(result.available_advertising_balance_usd))
+  ) {
+    return json({
+      success: false,
+      error_code: result.error_code,
+      required_campaign_budget_usd: Number(result.required_campaign_budget_usd),
+      available_advertising_balance_usd: Number(result.available_advertising_balance_usd),
+    });
+  }
   if (result.success !== true || typeof result.task_id !== "string") {
     return json({
       success: false,
@@ -818,6 +882,10 @@ Deno.serve(async (req: Request) => {
     if (action === "submit" || action === "submit_group" || action === "admin_submit") {
       const adminSponsored = action === "admin_submit";
       if (adminSponsored) await requireSuperAdmin(user.id);
+      const submissionRequestId = adminSponsored ? null : text(body.submission_request_id, 36);
+      if (!adminSponsored && !submissionRequestId?.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)) {
+        return json({ success: false, error: "A valid campaign submission request ID is required." }, 400);
+      }
       const campaignType = adminSponsored
         ? text(body.campaign_type, 16)
         : action === "submit_group" ? "group" : "channel";
@@ -852,6 +920,28 @@ Deno.serve(async (req: Request) => {
       }
       if (!Number.isInteger(retentionHours) || !Number.isFinite(budgetUsd) || budgetUsd <= 0) {
         return json({ success: false, error: "A positive budget and whole-hour retention period are required." }, 400);
+      }
+      if (!adminSponsored) {
+        const { data: budgetSettings, error: budgetSettingsError } = await supabase
+          .from("platform_settings")
+          .select("minimum_campaign_budget_usd")
+          .eq("id", 1)
+          .maybeSingle();
+        if (budgetSettingsError || !budgetSettings) {
+          throw new Error("Unable to load the current minimum campaign budget.");
+        }
+        const minimumBudget = Number(budgetSettings.minimum_campaign_budget_usd);
+        if (!Number.isFinite(minimumBudget) || minimumBudget <= 0) {
+          throw new Error("The current minimum campaign budget is unavailable.");
+        }
+        if (budgetUsd < minimumBudget) {
+          return json({
+            success: false,
+            error_code: "minimum_campaign_budget_not_met",
+            minimum_campaign_budget_usd: minimumBudget,
+            entered_budget_usd: budgetUsd,
+          });
+        }
       }
       if (!adminSponsored && (
         advertiserCpcUsd === null ||
@@ -933,7 +1023,7 @@ Deno.serve(async (req: Request) => {
       if (!chatId) throw new Error("Telegram group or channel could not be verified.");
       const rpcName = adminSponsored
         ? "create_admin_sponsored_telegram_campaign"
-        : campaignType === "group" ? "create_telegram_group_campaign_priced" : "create_telegram_channel_campaign_priced";
+        : "submit_telegram_campaign_idempotent";
       const rpcArgs = adminSponsored ? {
         p_admin_user_id: user.id,
         p_campaign_type: campaignType,
@@ -947,27 +1037,14 @@ Deno.serve(async (req: Request) => {
         p_country_targeting: countries,
         p_device_targeting: devices,
         p_expires_at: expiresAt,
-      } : campaignType === "group" ? {
+      } : {
+          p_request_id: submissionRequestId,
+          p_campaign_type: campaignType,
           p_advertiser_user_id: user.id,
           p_title: title,
           p_description: description,
-          p_group_url: destinationUrl,
-          p_group_chat_id: chatId,
-          p_instructions: instructions,
-          p_retention_hours: retentionHours,
-          p_retention_required: true,
-          p_budget_usd: budgetUsd,
-          p_advertiser_cpc_usd: advertiserCpcUsd,
-          p_daily_budget_usd: dailyBudgetUsd,
-          p_country_targeting: countries,
-          p_device_targeting: devices,
-          p_expires_at: expiresAt,
-        } : {
-          p_advertiser_user_id: user.id,
-          p_title: title,
-          p_description: description,
-          p_channel_url: destinationUrl,
-          p_channel_chat_id: chatId,
+          p_destination_url: destinationUrl,
+          p_chat_id: chatId,
           p_instructions: instructions,
           p_retention_hours: retentionHours,
           p_retention_required: true,

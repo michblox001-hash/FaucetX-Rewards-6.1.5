@@ -726,12 +726,22 @@ function EconomyTab() {
         {field('telegram_channel_geography_surcharge_usd', 'Geography Surcharge / Subscriber (USD)', { step: 0.00001, min: 0 })}
         <p className="text-xs text-muted">Participant reward = advertiser CPC − platform charge. Targeted campaign cost = advertiser CPC + geography surcharge.</p>
         {field('telegram_channel_default_retention_hours', 'Default Member Retention (hours)', { step: 1, min: 1 })}
-        {field('telegram_channel_min_budget_usd', 'Minimum Campaign Budget (USD)', { step: 0.00001, min: 0.00001 })}
+        {field('minimum_campaign_budget_usd', 'Minimum Campaign Budget (USD)', { step: 0.00000001, min: 0.00000001 })}
         {field('telegram_channel_max_budget_usd', 'Maximum Campaign Budget (USD)', { step: 0.01, min: 0.01 })}
         {field('telegram_channel_min_participants', 'Minimum Participants', { step: 1, min: 1 })}
         {field('telegram_channel_max_participants', 'Maximum Participants', { step: 1, min: 1 })}
         {field('telegram_channel_min_retention_hours', 'Minimum Selected Retention (hours)', { step: 1, min: 1 })}
         {field('telegram_channel_max_retention_hours', 'Maximum Selected Retention (hours)', { step: 1, min: 1 })}
+      </Section>
+
+      <Section id="telegram-bot-admin-mode" title="Telegram Bot Administration" icon={Send}>
+        <p className="text-xs leading-5 text-muted">
+          When enabled, the primary administrator receives admin privileges inside the Telegram bot and can test advertiser campaigns without advertising balance or minimum-budget restrictions. When disabled, the administrator's bot account behaves like a normal user.
+        </p>
+        {field('bot_admin_mode', 'Bot Admin Mode', { type: 'toggle' })}
+        <p className="text-xs text-muted">
+          Current state: <strong className="text-white">{draft.bot_admin_mode ? 'ON' : 'OFF'}</strong>
+        </p>
       </Section>
 
       <Section id="telegram-bot-pricing" title="Telegram Bot Campaigns" icon={Send}>
