@@ -81,8 +81,8 @@ const HOME_KEYBOARD = {
   resize_keyboard: true as const,
   is_persistent: true as const,
 };
-const EARNING_KEYBOARD = {
-  keyboard: [["📢 Join chats"], ["🤖 Message Bot"], ["🏠 Home"]],
+export const telegramBotEarningReplyKeyboard = {
+  keyboard: [["📢 Join chats"], ["🤖 Message Bot"], ["📃 View Post"], ["🏠 Home"]],
   resize_keyboard: true as const,
   is_persistent: true as const,
 };
@@ -1579,7 +1579,7 @@ async function processCallback(
     await sendTelegramMessage(
       message.chat.id,
       "💸 <b>Start Earning</b>\n\nChoose an earning option below to start completing tasks and earning FCX rewards.\n\nSelect the task category you want to participate in:",
-      { replyMarkup: EARNING_KEYBOARD },
+      { replyMarkup: telegramBotEarningReplyKeyboard },
     );
     return true;
   }
@@ -1799,7 +1799,7 @@ export async function showTelegramEarningMenu(chatId: number): Promise<void> {
   await sendTelegramMessage(
     chatId,
     "💸 <b>Start Earning</b>\n\nChoose an earning option below to start completing tasks and earning FCX rewards.\n\nSelect the task category you want to participate in:",
-    { replyMarkup: EARNING_KEYBOARD },
+    { replyMarkup: telegramBotEarningReplyKeyboard },
   );
 }
 
