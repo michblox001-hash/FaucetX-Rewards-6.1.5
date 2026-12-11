@@ -172,6 +172,12 @@ export interface SponsoredTaskConfig {
     action_description?: string | null;
     affiliate_tracking_status: string;
   };
+  post_ad?: {
+    version: 1;
+    original_post_url: string;
+    post_image_url: string | null;
+    view_seconds: number;
+  };
   reward: {
     bonus_amount: number;
     daily_user_limit: number | null;
@@ -415,11 +421,39 @@ export interface Campaign {
   impressions: number;
   clicks: number;
   completions: number;
-  status: 'draft' | 'active' | 'paused' | 'completed' | 'rejected';
+  status: 'draft' | 'pending_approval' | 'active' | 'paused' | 'completed' | 'rejected';
   starts_at: string;
   ends_at: string | null;
+  post_image_url?: string | null;
+  post_ad_reward_fcx?: number | null;
+  post_ad_view_seconds?: number | null;
+  post_ad_duration_days?: number | null;
+  post_ad_max_views?: number | null;
+  post_ad_view_cost_usd?: number | null;
+  post_ad_refunded_usd?: number | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface PostAdCampaign {
+  campaign_id: string;
+  task_id: string;
+  title: string;
+  description: string;
+  original_post_url: string;
+  post_image_url: string | null;
+  reward_fcx: number;
+  budget_usd: number;
+  completed_views: number;
+  max_views: number;
+  remaining_views: number;
+  ends_at: string | null;
+  view_seconds: number;
+}
+
+export interface PostAdViewSession extends PostAdCampaign {
+  session_id: string;
+  status: string;
 }
 
 export interface CampaignEvent {
@@ -589,7 +623,7 @@ export interface RewardedPopupSession {
 export interface AdminUser {
   id: string;
   user_id: string;
-  role: 'admin' | 'super_admin' | 'moderator' | 'finance' | 'advertiser_reviewer';
+  role: 'admin' | 'super_admin' | 'moderator' | 'finance' | 'finance_admin' | 'advertiser_reviewer';
   permissions: string[];
   created_at: string;
   updated_at: string;
@@ -773,6 +807,7 @@ export type AppView =
   | 'mining'
   | 'tasks'
   | 'earn-tasks'
+  | 'view-post'
   | 'surveys'
   | 'games'
   | 'offerwalls'

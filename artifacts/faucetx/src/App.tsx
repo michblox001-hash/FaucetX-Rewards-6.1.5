@@ -7,6 +7,7 @@ import { HomeScreen } from './screens/HomeScreen';
 import { MiningScreen } from './screens/MiningScreen';
 import { EarnHomeScreen } from './screens/EarnHomeScreen';
 import { TasksScreen } from './screens/TasksScreen';
+import { ViewPostScreen } from './screens/ViewPostScreen';
 import { SurveysScreen } from './screens/SurveysScreen';
 import { OfferwallMeScreen } from './screens/OfferwallMeScreen';
 import { OfferwallMeNativeScreen } from './screens/OfferwallMeApiFeed';
@@ -29,7 +30,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 
 function AppContent() {
   const { profile, loading, settings, authError, isInTelegram } = useAuth();
-  const [view, setView] = useState<AppView>('home');
+  const [view, setView] = useState<AppView>(() => {
+    const requestedView = new URLSearchParams(window.location.search).get('view');
+    if (requestedView === 'post-ad') return 'advertiser';
+    if (requestedView === 'view-post') return 'view-post';
+    return 'home';
+  });
 
   useEffect(() => {
     if (view === 'advertiser' && settings && !settings.advertising_enabled) {
@@ -109,7 +115,7 @@ function AppContent() {
   // Show bottom nav for main app views
   const isFullScreenSurvey = view === 'surveys';
   const isFullScreenOfferwall = view === 'offerwalls' || view === 'offerwallme-hosted';
-  const isFullScreenEarningProvider = isFullScreenSurvey || isFullScreenOfferwall || view === 'shortlinks';
+  const isFullScreenEarningProvider = isFullScreenSurvey || isFullScreenOfferwall || view === 'shortlinks' || view === 'view-post';
   const showNav = ['home', 'mining', 'tasks', 'earn-tasks', 'surveys', 'games', 'offerwalls', 'shortlinks', 'paid-clicks', 'hourly-crown', 'rewards-history', 'wallet', 'profile', 'settings', 'notifications', 'leaderboard'].includes(view);
 
   return (
@@ -127,6 +133,7 @@ function AppContent() {
             {view === 'mining' && <MiningScreen onNavigate={setView} />}
             {view === 'tasks' && <EarnHomeScreen onNavigate={setView} />}
             {view === 'earn-tasks' && <TasksScreen onNavigate={setView} />}
+            {view === 'view-post' && <ViewPostScreen onNavigate={setView} />}
             {view === 'surveys' && <SurveysScreen onNavigate={setView} />}
             {view === 'games' && <ComingSoonScreen onNavigate={setView} title="Games" description="Play games and compete for FCX prizes across our gaming partners." icon={Gamepad2} iconColor="var(--color-brand-cyan)" />}
             {view === 'offerwalls' && <OfferwallMeNativeScreen category="offers" onNavigate={setView} />}

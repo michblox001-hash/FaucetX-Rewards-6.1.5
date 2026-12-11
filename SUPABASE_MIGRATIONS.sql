@@ -3505,6 +3505,10 @@ CREATE POLICY "select_admin_withdrawals" ON public.withdrawal_requests
       AND role IN ('admin', 'super_admin', 'moderator', 'finance')
   ));
 
+-- STALE SNAPSHOT: This consolidated bundle is not replayed by Supabase.
+-- The authoritative schema source is timestamped files in supabase/migrations/.
+-- Do not use this file for a fresh database or remote migration repair.
+
 DROP POLICY IF EXISTS "select_admin_crypto_swaps" ON public.crypto_swap_requests;
 CREATE POLICY "select_admin_crypto_swaps" ON public.crypto_swap_requests
   FOR SELECT TO authenticated

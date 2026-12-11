@@ -742,6 +742,39 @@ router.post("/telegram/webhook", async (req, res) => {
         return;
       }
     }
+    if (messageText === "📃 View Post" || messageText === "📄 New Post Ad") {
+      if (message.chat.type !== "private") {
+        await sendTelegramMessage(
+          message.chat.id,
+          "Open FaucetX in a private chat with the bot to browse Post Ads and earn rewards.",
+          { replyMarkup: replyKeyboard },
+        );
+        res.json({ ok: true });
+        return;
+      }
+      const miniAppUrl = new URL(await configuredMiniAppUrl());
+      const isPostAdSetup = messageText === "📄 New Post Ad";
+      miniAppUrl.searchParams.set("view", isPostAdSetup ? "post-ad" : "view-post");
+      await sendTelegramMessage(
+        message.chat.id,
+        isPostAdSetup
+          ? "<b>📄 Create a Post Ad</b>\n\n<i>Set up a sponsored post campaign in FaucetX. Campaigns are funded from your existing advertising balance and remain hidden from users until approved.</i>"
+          : "<b>📃 View Post</b>\n\n<i>Browse approved sponsored posts and claim FCX after a server-verified view.</i>",
+        {
+          replyMarkup: {
+            inline_keyboard: [[
+              {
+                text: isPostAdSetup ? "📝 Open Post Ad Setup" : "📃 Open View Post",
+                web_app: { url: miniAppUrl.toString() },
+              },
+            ]],
+          },
+        },
+      );
+      res.json({ ok: true });
+      return;
+    }
+
     const advertiserMenu = messageText
       ? telegramAdvertiserMenu(messageText)
       : null;

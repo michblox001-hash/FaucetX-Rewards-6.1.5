@@ -5,6 +5,7 @@ import {
   telegramMyAdsComingSoon,
   telegramMyAdsMenu,
 } from "../src/lib/telegram-advertiser-menu.ts";
+import { telegramBotUserReplyKeyboard } from "../src/lib/telegram-bot-admin-mode.ts";
 
 test("Ads opens the advertiser welcome menu with New Ad and My Ads in one row", () => {
   const result = telegramAdvertiserMenu("📊 Ads");
@@ -13,6 +14,14 @@ test("Ads opens the advertiser welcome menu with New Ad and My Ads in one row", 
   assert.match(result.text, /<i>Reach a wider audience/);
   assert.deepEqual(result.replyMarkup.keyboard[0], ["➕ New Ad", "📁 My Ads"]);
   assert.ok(result.replyMarkup.keyboard.flat().includes("🏠 Home"));
+});
+
+test("View Post is directly below Start Earning in the Telegram reply keyboard", () => {
+  const startEarningRow = telegramBotUserReplyKeyboard.keyboard.findIndex((row) =>
+    row.includes("💸 Start Earning"),
+  );
+  assert.ok(startEarningRow >= 0);
+  assert.deepEqual(telegramBotUserReplyKeyboard.keyboard[startEarningRow + 1], ["📃 View Post"]);
 });
 
 test("New Ad exposes all categories in the requested compact rows", () => {
@@ -58,7 +67,7 @@ test("Chats navigation explains Channel and Group campaign entry points", () => 
   }
 });
 
-test("Bot ad requests only a public link and other categories share a coming-soon message", () => {
+test("Bot ad requests only a public link and unfinished categories remain coming soon", () => {
   const bot = telegramAdvertiserMenu("🤖 New Bot Ad");
   assert.ok(bot);
   assert.match(bot.text, /<b>🤖 Telegram Bot Advertising<\/b>/);
@@ -66,8 +75,14 @@ test("Bot ad requests only a public link and other categories share a coming-soo
   assert.match(bot.text, /Never provide a bot token or integration secret/);
   assert.ok(bot.replyMarkup.keyboard.flat().includes("🔙 Back to New Ad"));
 
+  const postAd = telegramAdvertiserMenu("📄 New Post Ad");
+  assert.ok(postAd);
+  assert.match(postAd.text, /<b>📄 Post Ad Advertising<\/b>/);
+  assert.match(postAd.text, /verified views/);
+  assert.match(postAd.text, /pending review/);
+  assert.ok(postAd.replyMarkup.keyboard.flat().includes("🔙 Back to New Ad"));
+
   for (const [button, category] of [
-    ["📄 New Post Ad", "Post"],
     ["💻 New Surf Ad", "Surf"],
     ["🎥 New Video Ad", "Video"],
     ["👨‍💻 New Micro Ad", "Micro"],

@@ -10,6 +10,7 @@ import { GlassCard, StatCard, Badge, ProgressBar, EmptyState, SectionHeader } fr
 import { SkeletonList } from '../components/ui/Skeleton';
 import { Modal, showToast } from '../components/ui/Toast';
 import { TaskEditorScreen } from './TaskEditorScreen';
+import { PostAdCampaignEditor } from './PostAdCampaignEditor';
 import { TelegramChannelCampaignEditor } from './TelegramChannelCampaignEditor';
 import { getTaskBanner } from '../lib/tasks';
 import type { AppView, Advertiser, Campaign, AdvertiserDeposit, CampaignEvent, SponsoredTask } from '../lib/types';
@@ -25,6 +26,7 @@ export function AdvertiserScreen({ onNavigate }: { onNavigate: (v: AppView) => v
   const [showCreateCampaign, setShowCreateCampaign] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const [showTaskEditor, setShowTaskEditor] = useState(false);
+  const [showPostAdEditor, setShowPostAdEditor] = useState(false);
   const [telegramCampaignEditorType, setTelegramCampaignEditorType] = useState<'channel' | 'group' | 'bot' | null>(null);
   const [selectedTask, setSelectedTask] = useState<SponsoredTask | null>(null);
   const [tasks, setTasks] = useState<SponsoredTask[]>([]);
@@ -98,6 +100,15 @@ export function AdvertiserScreen({ onNavigate }: { onNavigate: (v: AppView) => v
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (advertiser && new URLSearchParams(window.location.search).get('view') === 'post-ad') {
+      setShowPostAdEditor(true);
+      const currentUrl = new URL(window.location.href);
+      currentUrl.searchParams.delete('view');
+      window.history.replaceState(window.history.state, '', currentUrl);
+    }
+  }, [advertiser]);
 
   async function registerAdvertiser(company: string, email: string) {
     if (!profile) return;
@@ -300,6 +311,9 @@ export function AdvertiserScreen({ onNavigate }: { onNavigate: (v: AppView) => v
 
       {tab === 'campaigns' && (
         <div className="space-y-4">
+          <button onClick={() => setShowPostAdEditor(true)} className="w-full rounded-xl border border-brand-violet/25 bg-brand-violet/10 py-4 font-bold text-white transition-transform active:scale-95">
+            <Eye className="mr-2 inline h-5 w-5" /> Create Post Ad
+          </button>
           <button onClick={() => setTelegramCampaignEditorType('channel')} className="w-full rounded-xl border border-brand-success/25 bg-brand-success/10 py-4 font-bold text-white transition-transform active:scale-95">
             <Send className="mr-2 inline h-5 w-5" /> Create Telegram Channel Campaign
           </button>
@@ -312,11 +326,11 @@ export function AdvertiserScreen({ onNavigate }: { onNavigate: (v: AppView) => v
           <button onClick={() => setShowCreateCampaign(true)} className="w-full py-4 rounded-xl bg-brand-success/15 text-white font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform  ">
             <Plus className="w-5 h-5" /> New Campaign
           </button>
-          {campaigns.length === 0 ? (
+          {campaigns.filter((campaign) => campaign.post_ad_reward_fcx == null).length === 0 ? (
             <EmptyState icon={<Megaphone className="w-8 h-8" />} title="No Campaigns" message="Create your first campaign." />
           ) : (
             <div className="space-y-3">
-              {campaigns.map((camp) => (
+              {campaigns.filter((campaign) => campaign.post_ad_reward_fcx == null).map((camp) => (
                 <CampaignCard key={camp.id} campaign={camp} onToggle={() => toggleCampaign(camp)} />
               ))}
             </div>
@@ -371,6 +385,9 @@ export function AdvertiserScreen({ onNavigate }: { onNavigate: (v: AppView) => v
 
       {tab === 'tasks' && (
         <div className="space-y-4">
+          <button onClick={() => setShowPostAdEditor(true)} className="w-full rounded-xl border border-brand-violet/25 bg-brand-violet/10 py-4 font-bold text-white transition-transform active:scale-95">
+            <Eye className="mr-2 inline h-5 w-5" /> New Post Ad
+          </button>
           <button onClick={() => { setSelectedTask(null); setShowTaskEditor(true); }} className="w-full py-4 rounded-xl bg-brand-success/15 text-white font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform  ">
             <Plus className="w-5 h-5" /> New Task
           </button>
@@ -383,6 +400,7 @@ export function AdvertiserScreen({ onNavigate }: { onNavigate: (v: AppView) => v
                   key={task.id}
                   task={task}
                   channelCampaign={channelCampaigns[task.id]}
+                  postCampaign={campaigns.find((campaign) => campaign.id === task.campaign_id)}
                   onEdit={() => { setSelectedTask(task); setShowTaskEditor(true); }}
                   onDelete={() => deleteTask(task)}
                 />
@@ -399,6 +417,16 @@ export function AdvertiserScreen({ onNavigate }: { onNavigate: (v: AppView) => v
             task={selectedTask ?? undefined}
             onBack={() => { setShowTaskEditor(false); setSelectedTask(null); }}
             onSaved={() => { setShowTaskEditor(false); setSelectedTask(null); load(); }}
+          />
+        </div>
+      )}
+      {showPostAdEditor && advertiser && (
+        <div className="fixed inset-0 z-[70] overflow-y-auto bg-ink animate-fade-in">
+          <PostAdCampaignEditor
+            advertiser={advertiser}
+            settings={settings}
+            onBack={() => setShowPostAdEditor(false)}
+            onSaved={() => { setShowPostAdEditor(false); void load(); }}
           />
         </div>
       )}
@@ -824,8 +852,30 @@ function CampaignCard({ campaign, onToggle }: any) {
   );
 }
 
-function TaskCard({ task, channelCampaign, onEdit, onDelete }: any) {
+function TaskCard({
+  task,
+  channelCampaign,
+  postCampaign,
+  onEdit,
+  onDelete,
+}: {
+  task: SponsoredTask;
+  channelCampaign: {
+    budget_usd: number;
+    reserved_budget_usd: number;
+    spent_usd: number;
+    released_usd: number;
+    retention_hours: number;
+    retention_required?: boolean;
+    rejection_reason: string | null;
+    pricing_snapshot: Record<string, unknown> | null;
+  } | undefined;
+  postCampaign: Campaign | undefined;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
   const isTelegramCampaign = task.task_config?.channel_campaign?.version === 1;
+  const isPostAd = postCampaign?.post_ad_reward_fcx != null;
   const campaignType = task.task_config?.channel_campaign?.campaign_type ?? 'channel';
   return (
     <GlassCard className="p-5">
@@ -835,16 +885,16 @@ function TaskCard({ task, channelCampaign, onEdit, onDelete }: any) {
       <div className="flex justify-between items-start mb-3 gap-3">
         <div className="flex-1 pr-4">
           <h3 className="text-base font-bold text-white leading-tight mb-1 truncate">{task.title}</h3>
-          <span className="text-xs font-bold text-muted uppercase tracking-wider">{isTelegramCampaign ? `Telegram ${campaignType} Campaign` : task.category.replace('_', ' ')}</span>
+          <span className="text-xs font-bold text-muted uppercase tracking-wider">{isPostAd ? 'Post Ad Campaign' : isTelegramCampaign ? `Telegram ${campaignType} Campaign` : task.category.replace('_', ' ')}</span>
         </div>
         <div className="flex items-center gap-2">
-          {!isTelegramCampaign && <button
+          {!isTelegramCampaign && !isPostAd && <button
             onClick={onEdit}
             className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-white/80 hover:bg-white/10 transition-all"
           >
             Edit
           </button>}
-          {!isTelegramCampaign && <button
+          {!isTelegramCampaign && !isPostAd && <button
             onClick={onDelete}
             className="px-3 py-2 rounded-xl bg-brand-violet/10 border border-violetLine/20 text-xs font-bold text-brand-violet hover:bg-brand-violet/20 transition-all"
             aria-label={`Delete ${task.title}`}
@@ -856,7 +906,7 @@ function TaskCard({ task, channelCampaign, onEdit, onDelete }: any) {
       </div>
       {isTelegramCampaign && channelCampaign && (
         <div className="mb-3 space-y-1 rounded-xl border border-white/5 bg-card p-3 text-xs text-muted">
-          <p>Channel: <a className="text-brand-cyan underline" href={task.url} target="_blank" rel="noreferrer">{task.url}</a></p>
+          <p>Channel: <a className="text-brand-cyan underline" href={task.url ?? undefined} target="_blank" rel="noreferrer">{task.url}</a></p>
           <p>Retention: {channelCampaign.retention_required === false ? 'None — instant after membership verification' : `${channelCampaign.retention_hours} hours`} · Participants: {task.completed_count}/{task.max_participants}</p>
           <p>Campaign budget: {formatUSD(channelCampaign.budget_usd)} · Reserved: {formatUSD(channelCampaign.reserved_budget_usd)}</p>
           <p>Spent: {formatUSD(channelCampaign.spent_usd)} · Released: {formatUSD(channelCampaign.released_usd)}</p>
@@ -864,6 +914,16 @@ function TaskCard({ task, channelCampaign, onEdit, onDelete }: any) {
             <p>Approved CPC: {formatUSDPricing(Number(channelCampaign.pricing_snapshot.targeted_cpc_usd ?? 0))}</p>
           )}
           {channelCampaign.rejection_reason && <p className="text-red-300">Rejection reason: {channelCampaign.rejection_reason}</p>}
+        </div>
+      )}
+      {isPostAd && postCampaign && (
+        <div className="mb-3 space-y-1 rounded-xl border border-white/5 bg-card p-3 text-xs text-muted">
+          <p>Advertising budget: {formatUSD(postCampaign.budget)} · Spent: {formatUSD(postCampaign.spent)} · Refunded: {formatUSD(postCampaign.post_ad_refunded_usd ?? 0)}</p>
+          <p>Completed views: {task.completed_count}/{postCampaign.post_ad_max_views ?? task.max_participants} · Remaining views: {Math.max(0, (postCampaign.post_ad_max_views ?? task.max_participants) - task.completed_count)}</p>
+          <p>Campaign duration: {postCampaign.status === 'pending_approval'
+            ? `${postCampaign.post_ad_duration_days ?? 7} days after approval`
+            : `${new Date(postCampaign.starts_at).toLocaleDateString()} – ${postCampaign.ends_at ? new Date(postCampaign.ends_at).toLocaleDateString() : 'No end date'}`}</p>
+          <p>Required view: {postCampaign.post_ad_view_seconds ?? 30} seconds</p>
         </div>
       )}
       <div className="flex items-center justify-between text-sm bg-card rounded-xl p-3 mb-3 border border-white/5">
