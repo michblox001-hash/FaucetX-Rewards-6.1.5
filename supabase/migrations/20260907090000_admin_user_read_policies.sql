@@ -61,8 +61,8 @@ CREATE POLICY "select_admin_withdrawals" ON public.withdrawal_requests
       AND role IN ('admin', 'super_admin', 'moderator', 'finance')
   ));
 
-DROP POLICY IF EXISTS "select_admin_crypto_swaps" ON public.crypto_swap_requests;
-CREATE POLICY "select_admin_crypto_swaps" ON public.crypto_swap_requests
+DROP POLICY IF EXISTS "select_admin_crypto_swaps" ON public.swap_requests;
+CREATE POLICY "select_admin_crypto_swaps" ON public.swap_requests
   FOR SELECT TO authenticated
   USING (EXISTS (
     SELECT 1

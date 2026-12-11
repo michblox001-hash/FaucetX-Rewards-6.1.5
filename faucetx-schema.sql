@@ -1,0 +1,2 @@
+-- STALE/EMPTY SNAPSHOT: This file is not used by the Supabase migration chain.
+-- The authoritative schema source is timestamped files in supabase/migrations/.

@@ -307,6 +307,22 @@ export function EarnHomeScreen({ onNavigate }: { onNavigate: (v: AppView) => voi
                   {showAllEarn ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                 </button>
               </div>
+              <div className="mb-3 grid gap-2">
+                <button
+                  type="button"
+                  onClick={() => { haptic('light'); onNavigate('earn-tasks'); }}
+                  className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-btn px-4 text-sm font-bold text-white transition active:scale-[0.98]"
+                >
+                  <ClipboardList size={16} /> Start Earning
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { haptic('light'); onNavigate('view-post'); }}
+                  className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-cardLine bg-card px-4 text-sm font-bold text-white transition hover:bg-cardRaised active:scale-[0.98]"
+                >
+                  <span aria-hidden="true">📃</span> View Post
+                </button>
+              </div>
 
               {/* Shared card renderer */}
               {(() => {

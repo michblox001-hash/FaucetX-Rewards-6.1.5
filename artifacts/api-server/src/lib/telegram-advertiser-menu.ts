@@ -118,7 +118,12 @@ export function telegramAdvertiserMenu(
         COMING_SOON_KEYBOARD,
       );
     case "📄 New Post Ad":
-      return comingSoon("Post");
+      return menu(
+        "<b>📄 Post Ad Advertising</b>\n\n" +
+          "<i>Promote an original public post and reward users for verified views.</i>\n\n" +
+          "Create a Post Ad in FaucetX. Your campaign remains pending review until an administrator approves it.",
+        [[BACK_TO_NEW_AD_BUTTON], [HOME_BUTTON]],
+      );
     case "💻 New Surf Ad":
       return comingSoon("Surf");
     case "🎥 New Video Ad":

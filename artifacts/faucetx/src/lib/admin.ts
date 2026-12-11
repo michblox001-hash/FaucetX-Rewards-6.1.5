@@ -108,7 +108,7 @@ export async function getUserActivityStats(userId: string, days: number = 30) {
       .eq('user_id', userId)
       .gte('created_at', fromDate),
     supabase
-      .from('crypto_swap_requests')
+      .from('swap_requests')
       .select('id', { count: 'exact' })
       .eq('user_id', userId)
       .eq('status', 'completed')
@@ -204,7 +204,7 @@ export async function getDetailedUserProfile(userId: string) {
       .order('created_at', { ascending: false })
       .limit(20),
     supabase
-      .from('crypto_swap_requests')
+      .from('swap_requests')
       .select('*')
       .eq('user_id', userId)
       .order('created_at', { ascending: false })
@@ -259,7 +259,7 @@ export async function getActivityTimeline(userId: string, limit: number = 50) {
       .eq('user_id', userId)
       .order('created_at', { ascending: false }),
     supabase
-      .from('crypto_swap_requests')
+      .from('swap_requests')
       .select('id, status, created_at')
       .eq('user_id', userId)
       .order('created_at', { ascending: false }),
@@ -367,7 +367,7 @@ export async function getRiskSignals(userId: string) {
       .order('created_at', { ascending: false })
       .limit(1),
     supabase
-      .from('crypto_swap_requests')
+      .from('swap_requests')
       .select('fcx_amount')
       .eq('user_id', userId)
       .eq('status', 'pending')

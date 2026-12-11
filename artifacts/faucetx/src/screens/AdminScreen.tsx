@@ -135,7 +135,7 @@ export function AdminScreen({ onNavigate }: { onNavigate: (v: AppView) => void }
         {tab === 'bonus-codes' && <BonusCodesTab />}
         {tab === 'withdrawals' && <WithdrawalsTab />}
         {tab === 'swaps' && <SwapsTab />}
-        {tab === 'tasks' && <AdminTasksTab isSuperAdmin={adminRole === 'super_admin'} />}
+        {tab === 'tasks' && <AdminTasksTab adminRole={adminRole} />}
         {tab === 'rewarded-popup' && <RewardedPopupAdminTab />}
         {tab === 'notifications' && <NotificationsTab />}
       </motion.div>
@@ -1500,12 +1500,81 @@ interface AdminChannelCampaignInfo {
   }>;
 }
 
-function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
+type AdminPostAdDetails = {
+  campaign: {
+    campaign_id: string;
+    original_post_url: string;
+    post_image_url: string | null;
+    budget_usd: number;
+    spent_usd: number;
+    refunded_usd: number;
+    reward_fcx: number;
+    view_seconds: number;
+    duration_days: number;
+    max_views: number;
+    completed_views: number;
+    ends_at: string | null;
+  };
+  claim_count: number;
+  claims: Array<{
+    user_id: string;
+    reward_fcx: number;
+    settlement_reference: string;
+    settled_at: string;
+  }>;
+};
+
+function AdminPostAdDetailsCard({ details }: { details: AdminPostAdDetails }) {
+  const campaign = details.campaign;
+  return (
+    <div className="space-y-3 rounded-xl border border-brand-violet/20 bg-brand-violet/5 p-3">
+      <div className="grid grid-cols-2 gap-2 text-xs">
+        <p className="text-muted">Post Ad budget <span className="font-bold text-white">{formatUSD(campaign.budget_usd)}</span></p>
+        <p className="text-muted">Spent <span className="font-bold text-white">{formatUSD(campaign.spent_usd)}</span></p>
+        <p className="text-muted">Refunded <span className="font-bold text-white">{formatUSD(campaign.refunded_usd)}</span></p>
+        <p className="text-muted">View reward <span className="font-bold text-white">{formatFCX(campaign.reward_fcx)} FCX</span></p>
+        <p className="text-muted">Views <span className="font-bold text-white">{campaign.completed_views}/{campaign.max_views}</span></p>
+        <p className="text-muted">Required view <span className="font-bold text-white">{campaign.view_seconds}s</span></p>
+      </div>
+      <a href={campaign.original_post_url} target="_blank" rel="noopener noreferrer" className="block truncate text-xs text-brand-cyan underline">
+        {campaign.original_post_url}
+      </a>
+      {campaign.post_image_url && <img src={campaign.post_image_url} alt="Post Ad creative preview" className="max-h-40 w-full rounded-lg object-cover" />}
+      <p className="text-xs text-muted">
+        Duration: {campaign.duration_days} days{campaign.ends_at ? ` · Ends ${new Date(campaign.ends_at).toLocaleString()}` : ' after approval'}
+      </p>
+      <div className="border-t border-white/10 pt-2">
+        <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-muted">Completed claims and settlements ({details.claim_count})</p>
+        {details.claims.length === 0 ? <p className="text-xs text-muted">No completed claims yet.</p> : (
+          <div className="max-h-36 space-y-1 overflow-y-auto">
+            {details.claims.slice(0, 25).map((claim) => (
+              <div key={claim.settlement_reference} className="flex items-center justify-between gap-2 text-[10px] text-muted">
+                <span className="truncate">User {claim.user_id.slice(0, 8)} · {new Date(claim.settled_at).toLocaleString()}</span>
+                <span className="shrink-0 font-semibold text-white">{formatFCX(claim.reward_fcx)} FCX</span>
+                <span className="shrink-0 text-brand-success" title={claim.settlement_reference}>Settled {claim.settlement_reference.slice(0, 8)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {details.claim_count > details.claims.length && <p className="mt-1 text-[10px] text-muted">Showing the latest {details.claims.length} settlements.</p>}
+      </div>
+    </div>
+  );
+}
+
+function AdminTasksTab({ adminRole }: { adminRole: string | null }) {
+  const isSuperAdmin = adminRole === 'super_admin';
+  const canApprovePostAds = ['admin', 'super_admin', 'moderator', 'advertiser_reviewer'].includes(adminRole ?? '');
+  const canPauseResumePostAds = ['admin', 'super_admin', 'moderator'].includes(adminRole ?? '');
+  const canRejectPostAds = ['admin', 'super_admin', 'moderator'].includes(adminRole ?? '');
+  const canRefundPostAds = ['admin', 'super_admin', 'finance', 'finance_admin'].includes(adminRole ?? '');
+  const canInspectPostAdSettlements = ['admin', 'super_admin', 'finance', 'finance_admin'].includes(adminRole ?? '');
   const [tasks, setTasks] = useState<SponsoredTask[]>([]);
   const [channelCampaigns, setChannelCampaigns] = useState<Record<string, AdminChannelCampaignInfo>>({});
+  const [postAdDetails, setPostAdDetails] = useState<Record<string, AdminPostAdDetails>>({});
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<SponsoredTask['status'] | 'all'>('pending_approval');
-  const [campaignTypeFilter, setCampaignTypeFilter] = useState<'all' | 'channel' | 'group' | 'bot'>('all');
+  const [campaignTypeFilter, setCampaignTypeFilter] = useState<'all' | 'channel' | 'group' | 'bot' | 'post_ad'>('all');
   const [showEditor, setShowEditor] = useState(false);
   const [editingTask, setEditingTask] = useState<SponsoredTask | null>(null);
   const [proofs, setProofs] = useState<TaskSession[]>([]);
@@ -1611,9 +1680,25 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
     if (disputesError) showToast('error', `Could not load task disputes: ${disputesError.message}`);
     const loadedTasks = ((data as SponsoredTask[]) ?? []).filter((task) => {
       if (campaignTypeFilter === 'all') return true;
+      if (campaignTypeFilter === 'post_ad') return task.task_config?.post_ad?.version === 1;
+      if (task.task_config?.post_ad?.version === 1) return false;
       return task.task_config?.channel_campaign?.campaign_type === campaignTypeFilter;
     });
     setTasks(loadedTasks);
+    if (canInspectPostAdSettlements) {
+      const postAdTasks = loadedTasks.filter((task) => task.task_config?.post_ad?.version === 1);
+      const postAdResults = await Promise.all(postAdTasks.map(async (task) => {
+        const { data: details, error } = await supabase.rpc('get_post_ad_admin_details', { p_task_id: task.id });
+        if (error || !details || typeof details !== 'object') {
+          showToast('error', 'Post Ad details unavailable', error?.message ?? `Details for ${task.title} could not be loaded.`);
+          return null;
+        }
+        return [task.id, details as AdminPostAdDetails] as const;
+      }));
+      setPostAdDetails(Object.fromEntries(postAdResults.filter((entry): entry is readonly [string, AdminPostAdDetails] => entry !== null)));
+    } else {
+      setPostAdDetails({});
+    }
     const channelTaskIds = loadedTasks
       .filter((task) => task.task_config?.channel_campaign?.version === 1)
       .map((task) => task.id);
@@ -1687,7 +1772,7 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
     }));
     setSignedProofUrls(Object.fromEntries(signedEntries.filter((entry): entry is readonly [string, string] => entry !== null)));
     setLoading(false);
-  }, [campaignTypeFilter, filter]);
+  }, [campaignTypeFilter, canInspectPostAdSettlements, filter]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -1706,6 +1791,35 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   async function updateStatus(id: string, status: SponsoredTask['status']) {
     haptic('medium');
     const task = tasks.find((item) => item.id === id);
+    if (task?.task_config?.post_ad?.version === 1) {
+      let action: 'approve' | 'reject' | 'pause' | 'resume' | null = null;
+      let reason: string | null = null;
+      if (status === 'active' && task.status === 'pending_approval') action = 'approve';
+      else if (status === 'active' && task.status === 'paused') action = 'resume';
+      else if (status === 'paused' && task.status === 'active') action = 'pause';
+      else if (status === 'rejected' && task.status === 'pending_approval') {
+        reason = window.prompt('Reason for rejecting this Post Ad?')?.trim() ?? null;
+        if (!reason) return;
+        action = 'reject';
+      }
+      if (!action) return;
+      const { data, error } = await supabase.rpc('manage_post_ad_campaign', {
+        p_task_id: id,
+        p_action: action,
+        p_reason: reason,
+      });
+      if (error || !data || typeof data !== 'object' || (data as Record<string, unknown>).success !== true) {
+        const detail = data && typeof data === 'object' && typeof (data as Record<string, unknown>).error === 'string'
+          ? String((data as Record<string, unknown>).error)
+          : error?.message ?? 'Post Ad campaign could not be updated.';
+        showToast('error', 'Post Ad update failed', detail);
+        return;
+      }
+      showToast('success', `Post Ad ${action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : action === 'pause' ? 'paused' : 'resumed'}.`);
+      hapticNotify('success');
+      await load();
+      return;
+    }
     if (task?.task_config?.channel_campaign?.version === 1) {
       let action: string | null = null;
       let reason: string | null = null;
@@ -1795,6 +1909,24 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
       return;
     }
     showToast('success', `Advertiser bot integration ${action === 'resume' ? 'resumed' : action + 'd'}.`);
+    await load();
+  }
+
+  async function refundPostAdCampaign(taskId: string) {
+    const campaign = postAdDetails[taskId]?.campaign;
+    if (!campaign) return;
+    const expectedRefund = campaign.budget_usd - campaign.spent_usd - campaign.refunded_usd;
+    if (expectedRefund <= 0 || !window.confirm(`Return ${formatUSD(expectedRefund)} to the advertiser?`)) return;
+    const { data, error } = await supabase.rpc('refund_post_ad_campaign', { p_task_id: taskId });
+    if (error || !data || typeof data !== 'object' || (data as Record<string, unknown>).success !== true) {
+      const detail = data && typeof data === 'object' && typeof (data as Record<string, unknown>).error === 'string'
+        ? String((data as Record<string, unknown>).error)
+        : error?.message ?? 'Post Ad refund failed.';
+      showToast('error', 'Advertiser refund failed', detail);
+      return;
+    }
+    const refundAmount = Number((data as Record<string, unknown>).refund_usd ?? 0);
+    showToast('success', `Advertiser balance refunded: ${formatUSD(refundAmount)}.`);
     await load();
   }
 
@@ -1919,7 +2051,7 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
           </GlassCard>
 
           <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1">
-            {(['all', 'channel', 'group', 'bot'] as const).map((campaignType) => (
+            {(['all', 'channel', 'group', 'bot', 'post_ad'] as const).map((campaignType) => (
               <button
                 key={campaignType}
                 onClick={() => { haptic('light'); setCampaignTypeFilter(campaignType); }}
@@ -1929,7 +2061,7 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                     : 'bg-white/5 border-white/10 text-muted'
                 }`}
               >
-                {campaignType === 'all' ? 'All campaign types' : `Telegram ${campaignType}`}
+                {campaignType === 'all' ? 'All campaign types' : campaignType === 'post_ad' ? 'Post Ads' : `Telegram ${campaignType}`}
               </button>
             ))}
           </div>
@@ -1964,6 +2096,9 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                       onManageIntegration={manageBotIntegration}
                     />
                   )}
+                  {task.task_config?.post_ad?.version === 1 && postAdDetails[task.id] && (
+                    <AdminPostAdDetailsCard details={postAdDetails[task.id]} />
+                  )}
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 min-w-0">
                       <p className="font-bold text-white truncate">{task.title}</p>
@@ -1972,7 +2107,7 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                     <TaskStatusBadge status={task.status} />
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className={`grid ${task.task_config?.post_ad?.version === 1 && !postAdDetails[task.id] ? 'grid-cols-2' : 'grid-cols-3'} gap-2`}>
                     <div className="bg-card rounded-xl p-2.5 border border-white/5 text-center">
                       <p className="text-xs text-muted">Reward</p>
                       <p className="text-sm font-bold text-brand-violet">{formatFCX(task.reward_amount)}</p>
@@ -1981,10 +2116,10 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                       <p className="text-xs text-muted">Done</p>
                       <p className="text-sm font-bold text-white">{task.completed_count}/{task.max_participants}</p>
                     </div>
-                    <div className="bg-card rounded-xl p-2.5 border border-white/5 text-center">
+                    {(task.task_config?.post_ad?.version !== 1 || postAdDetails[task.id]) && <div className="bg-card rounded-xl p-2.5 border border-white/5 text-center">
                       <p className="text-xs text-muted">Budget</p>
-                      <p className="text-sm font-bold text-white">{channelCampaigns[task.id] ? formatUSD(channelCampaigns[task.id].budget_usd) : formatFCX(task.budget)}</p>
-                    </div>
+                      <p className="text-sm font-bold text-white">{channelCampaigns[task.id] ? formatUSD(channelCampaigns[task.id].budget_usd) : postAdDetails[task.id] ? formatUSD(postAdDetails[task.id].campaign.budget_usd) : formatFCX(task.budget)}</p>
+                    </div>}
                   </div>
 
                   <div className="flex items-center gap-2 text-xs text-muted">
@@ -2002,33 +2137,33 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                   <div className="flex gap-2 flex-wrap">
                     {task.status === 'pending_approval' && (
                       <>
-                        <button
+                        {(task.task_config?.post_ad?.version !== 1 || canApprovePostAds) && <button
                           onClick={() => updateStatus(task.id, 'active')}
                           className="flex-1 py-2 rounded-xl bg-brand-success/10 border border-brand-success/35 text-brand-success font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
                         >
                           <CheckCircle className="w-3.5 h-3.5" /> Approve
-                        </button>
-                        <button
+                        </button>}
+                        {(task.task_config?.post_ad?.version !== 1 || canRejectPostAds) && <button
                           onClick={() => updateStatus(task.id, 'rejected')}
                           className="flex-1 py-2 rounded-xl bg-brand-violet/10 border border-violetLine/30 text-brand-violet font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
                         >
                           <XCircle className="w-3.5 h-3.5" /> Reject
-                        </button>
+                        </button>}
                       </>
                     )}
-                    {task.task_config?.channel_campaign?.version !== 1 && <button
+                    {task.task_config?.channel_campaign?.version !== 1 && task.task_config?.post_ad?.version !== 1 && <button
                       onClick={() => { setEditingTask(task); setShowEditor(true); }}
                       className="flex-1 py-2 rounded-xl bg-white/5 border border-white/10 text-white/80 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
                     >
                       <X className="w-3.5 h-3.5" /> Edit
                     </button>}
-                    {task.task_config?.channel_campaign?.version !== 1 && <button
+                    {task.task_config?.channel_campaign?.version !== 1 && task.task_config?.post_ad?.version !== 1 && <button
                       onClick={() => deleteTask(task)}
                       className="flex-1 py-2 rounded-xl bg-brand-violet/10 border border-violetLine/30 text-brand-violet font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
                     >
                       <Trash2 className="w-3.5 h-3.5" /> Delete
                     </button>}
-                    {task.status === 'active' && (
+                    {task.status === 'active' && (task.task_config?.post_ad?.version !== 1 || canPauseResumePostAds) && (
                       <button
                         onClick={() => updateStatus(task.id, 'paused')}
                         className="flex-1 py-2 rounded-xl bg-brand-violet/10 border border-violetLine/30 text-brand-violet font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
@@ -2036,7 +2171,7 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                         <Pause className="w-3.5 h-3.5" /> Pause
                       </button>
                     )}
-                    {task.status === 'paused' && (
+                    {task.status === 'paused' && (task.task_config?.post_ad?.version !== 1 || canPauseResumePostAds) && (
                       <button
                         onClick={() => updateStatus(task.id, 'active')}
                         className="flex-1 py-2 rounded-xl bg-brand-success/10 border border-brand-success/35 text-brand-success font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
@@ -2052,7 +2187,7 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                         <XCircle className="w-3.5 h-3.5" /> Cancel &amp; Release
                       </button>
                     )}
-                    {task.status === 'rejected' && task.task_config?.channel_campaign?.version !== 1 && (
+                    {task.status === 'rejected' && task.task_config?.channel_campaign?.version !== 1 && task.task_config?.post_ad?.version !== 1 && (
                       <button
                         onClick={() => updateStatus(task.id, 'active')}
                         className="flex-1 py-2 rounded-xl bg-white/5 border border-white/10 text-muted font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
@@ -2060,6 +2195,21 @@ function AdminTasksTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                         <CheckCircle className="w-3.5 h-3.5" /> Re-approve
                       </button>
                     )}
+                    {task.status === 'rejected'
+                      && task.task_config?.post_ad?.version === 1
+                      && canRefundPostAds
+                      && postAdDetails[task.id]
+                      && postAdDetails[task.id].campaign.budget_usd
+                        - postAdDetails[task.id].campaign.spent_usd
+                        - postAdDetails[task.id].campaign.refunded_usd > 0
+                      && (
+                        <button
+                          onClick={() => refundPostAdCampaign(task.id)}
+                          className="flex-1 py-2 rounded-xl bg-brand-success/10 border border-brand-success/35 text-brand-success font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+                        >
+                          <DollarSign className="w-3.5 h-3.5" /> Refund remaining balance
+                        </button>
+                      )}
                   </div>
                 </GlassCard>
               ))}

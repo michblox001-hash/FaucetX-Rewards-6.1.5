@@ -20,6 +20,7 @@ interface TransferRequest {
   balance_type: "earned" | "promotional";
   note?: string;
   pin?: string;
+  request_id?: string;
 }
 
 Deno.serve(async (req: Request) => {
@@ -46,7 +47,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { sender_id, recipient_handle, amount, balance_type, note } = await req.json() as TransferRequest;
+    const { sender_id, recipient_handle, amount, balance_type, note, request_id } = await req.json() as TransferRequest;
 
     // Validate sender matches token
     if (user.id !== sender_id) {
@@ -66,6 +67,14 @@ Deno.serve(async (req: Request) => {
 
     if (amount > 100000) {
       return new Response(JSON.stringify({ error: "Transfer limit exceeded (max 100,000 FCX)" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const cleanRequestId = request_id?.trim() || crypto.randomUUID();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cleanRequestId)) {
+      return new Response(JSON.stringify({ error: "Invalid request id" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -94,6 +103,7 @@ Deno.serve(async (req: Request) => {
       p_amount: amount,
       p_balance_type: balance_type,
       p_note: note || null,
+      p_request_id: cleanRequestId,
     });
 
     if (transferError) {

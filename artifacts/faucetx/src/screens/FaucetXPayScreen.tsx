@@ -215,6 +215,7 @@ export function FaucetXPayScreen({ onNavigate }: { onNavigate: (v: AppView) => v
             amount: amt,
             balance_type: sendBalanceType,
             note: sendNote || undefined,
+            request_id: crypto.randomUUID(),
           }),
         }
       );
