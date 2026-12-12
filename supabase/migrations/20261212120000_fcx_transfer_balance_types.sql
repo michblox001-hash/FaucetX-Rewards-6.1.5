@@ -20,21 +20,21 @@ CREATE INDEX IF NOT EXISTS idx_fcx_transfer_requests_sender_request
 
 REVOKE ALL ON private.fcx_transfer_requests FROM PUBLIC, anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.fcx_transfer(
+CREATE OR REPLACE FUNCTION public.fcx_transfer_v2(
   p_sender_id uuid,
   p_recipient_identifier text,
   p_is_telegram_id boolean,
   p_amount numeric,
   p_balance_type text,
-  p_note text DEFAULT NULL
+  p_note text
 )
-RETURNS json
+RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public, private, auth, extensions, pg_temp
 AS $$
 BEGIN
-  RETURN public.fcx_transfer(
+  RETURN public.fcx_transfer_v2(
     p_sender_id,
     p_recipient_identifier,
     p_is_telegram_id,
@@ -46,7 +46,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.fcx_transfer(
+CREATE OR REPLACE FUNCTION public.fcx_transfer_v2(
   p_sender_id uuid,
   p_recipient_identifier text,
   p_is_telegram_id boolean,
@@ -55,7 +55,7 @@ CREATE OR REPLACE FUNCTION public.fcx_transfer(
   p_note text,
   p_request_id uuid
 )
-RETURNS json
+RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public, private, auth, extensions, pg_temp
@@ -77,7 +77,7 @@ DECLARE
 BEGIN
   IF auth.role() <> 'service_role'
      AND (auth.uid() IS NULL OR auth.uid() <> p_sender_id) THEN
-    RETURN json_build_object('success', false, 'error', 'Unauthorized');
+    RETURN jsonb_build_object('success', false, 'error', 'Unauthorized');
   END IF;
 
   IF p_sender_id IS NULL
@@ -89,7 +89,7 @@ BEGIN
      OR p_recipient_identifier IS NULL
      OR btrim(p_recipient_identifier) = ''
      OR p_request_id IS NULL THEN
-    RETURN json_build_object('success', false, 'error', 'Invalid transfer arguments');
+    RETURN jsonb_build_object('success', false, 'error', 'Invalid transfer arguments');
   END IF;
 
   PERFORM pg_advisory_xact_lock(
@@ -107,7 +107,7 @@ BEGIN
 
   IF p_is_telegram_id THEN
     IF p_recipient_identifier !~ '^[0-9]+$' THEN
-      RETURN json_build_object('success', false, 'error', 'Invalid recipient');
+      RETURN jsonb_build_object('success', false, 'error', 'Invalid recipient');
     END IF;
     SELECT id, faucetx_handle, COALESCE(first_name, username, 'User')
     INTO v_recipient_id, v_recipient_handle, v_recipient_name
@@ -117,7 +117,7 @@ BEGIN
       AND COALESCE(wallet_status, 'active') = 'active';
   ELSE
     IF btrim(p_recipient_identifier) = '' THEN
-      RETURN json_build_object('success', false, 'error', 'Invalid recipient');
+      RETURN jsonb_build_object('success', false, 'error', 'Invalid recipient');
     END IF;
     SELECT id, faucetx_handle, COALESCE(first_name, username, 'User')
     INTO v_recipient_id, v_recipient_handle, v_recipient_name
@@ -128,10 +128,10 @@ BEGIN
   END IF;
 
   IF v_recipient_id IS NULL THEN
-    RETURN json_build_object('success', false, 'error', 'Recipient not found or inactive');
+    RETURN jsonb_build_object('success', false, 'error', 'Recipient not found or inactive');
   END IF;
   IF v_recipient_id = p_sender_id THEN
-    RETURN json_build_object('success', false, 'error', 'Cannot send to yourself');
+    RETURN jsonb_build_object('success', false, 'error', 'Cannot send to yourself');
   END IF;
 
   PERFORM 1
@@ -148,7 +148,7 @@ BEGIN
   IF NOT FOUND
      OR v_sender.is_banned
      OR COALESCE(v_sender.wallet_status, 'active') <> 'active' THEN
-    RETURN json_build_object('success', false, 'error', 'Sender account is inactive');
+    RETURN jsonb_build_object('success', false, 'error', 'Sender account is inactive');
   END IF;
 
   SELECT * INTO v_recipient
@@ -164,21 +164,21 @@ BEGIN
   END IF;
 
   IF v_source_balance < p_amount THEN
-    RETURN json_build_object('success', false, 'error', 'Insufficient balance',
+    RETURN jsonb_build_object('success', false, 'error', 'Insufficient balance',
       'balance_type', p_balance_type);
   END IF;
   IF v_wallet_balance < p_amount THEN
-    RETURN json_build_object('success', false, 'error', 'Wallet balance inconsistency');
+    RETURN jsonb_build_object('success', false, 'error', 'Wallet balance inconsistency');
   END IF;
   IF COALESCE(v_sender.daily_transfer_used, 0) + p_amount
      > COALESCE(v_sender.daily_transfer_limit, 0) THEN
-    RETURN json_build_object('success', false, 'error', 'Daily transfer limit exceeded');
+    RETURN jsonb_build_object('success', false, 'error', 'Daily transfer limit exceeded');
   END IF;
 
   v_fee := round(p_amount * 0.005, 8);
   v_amount_after_fee := round(p_amount - v_fee, 8);
   IF v_amount_after_fee <= 0 THEN
-    RETURN json_build_object('success', false, 'error', 'Invalid transfer amount');
+    RETURN jsonb_build_object('success', false, 'error', 'Invalid transfer amount');
   END IF;
 
   IF p_balance_type = 'earned' THEN
@@ -284,20 +284,20 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.fcx_transfer(
+CREATE OR REPLACE FUNCTION public.fcx_transfer_v2(
   p_sender_id uuid,
   p_recipient_identifier text,
   p_is_telegram_id boolean,
   p_amount numeric,
   p_note text DEFAULT NULL
 )
-RETURNS json
+RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public, private, auth, extensions, pg_temp
 AS $$
 BEGIN
-  RETURN public.fcx_transfer(
+  RETURN public.fcx_transfer_v2(
     p_sender_id,
     p_recipient_identifier,
     p_is_telegram_id,
@@ -309,26 +309,37 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.fcx_transfer(
+REVOKE ALL ON FUNCTION public.fcx_transfer_v2(
   uuid, text, boolean, numeric, text
 ) FROM PUBLIC, anon, authenticated;
 
-REVOKE ALL ON FUNCTION public.fcx_transfer(
+REVOKE ALL ON FUNCTION public.fcx_transfer_v2(
   uuid, text, boolean, numeric, text, text
 ) FROM PUBLIC, anon, authenticated;
 
-REVOKE ALL ON FUNCTION public.fcx_transfer(
+REVOKE ALL ON FUNCTION public.fcx_transfer_v2(
   uuid, text, boolean, numeric, text, text, uuid
 ) FROM PUBLIC, anon, authenticated;
 
-GRANT EXECUTE ON FUNCTION public.fcx_transfer(
+GRANT EXECUTE ON FUNCTION public.fcx_transfer_v2(
   uuid, text, boolean, numeric, text
 ) TO service_role;
 
-GRANT EXECUTE ON FUNCTION public.fcx_transfer(
+GRANT EXECUTE ON FUNCTION public.fcx_transfer_v2(
   uuid, text, boolean, numeric, text, text
 ) TO service_role;
 
-GRANT EXECUTE ON FUNCTION public.fcx_transfer(
+GRANT EXECUTE ON FUNCTION public.fcx_transfer_v2(
   uuid, text, boolean, numeric, text, text, uuid
 ) TO service_role;
+
+DO $$
+BEGIN
+  IF to_regprocedure('public.fcx_transfer(uuid,text,boolean,numeric,text)') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON FUNCTION public.fcx_transfer(uuid,text,boolean,numeric,text) FROM PUBLIC, anon, authenticated';
+  END IF;
+  IF to_regprocedure('public.fcx_transfer(uuid,text,boolean,numeric,text,text)') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON FUNCTION public.fcx_transfer(uuid,text,boolean,numeric,text,text) FROM PUBLIC, anon, authenticated';
+  END IF;
+END;
+$$;

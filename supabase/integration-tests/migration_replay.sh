@@ -72,6 +72,11 @@ docker cp "$repo_root/supabase/migrations/20261211100000_post_ad_campaigns.sql" 
 docker exec "$container_name" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
   -f /tmp/faucetx-migration-replay/integration-tests/post_ad_migration_replay.sql
 
+docker cp "$repo_root/supabase/integration-tests/telegram_post_ad_concurrency.sh" \
+  "$container_name:/tmp/telegram_post_ad_concurrency.sh"
+docker exec -e TELEGRAM_POST_AD_TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/postgres" \
+  "$container_name" bash /tmp/telegram_post_ad_concurrency.sh
+
 docker cp "$repo_root/supabase/migrations/20261212120000_fcx_transfer_balance_types.sql" \
   "$container_name:/tmp/fcx_transfer_balance_types.sql"
 docker exec "$container_name" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d postgres \

@@ -108,6 +108,21 @@ export async function sendTelegramMessageWithId(
   });
 }
 
+export async function sendTelegramPhoto(
+  chatId: number | string,
+  photo: string,
+  caption: string,
+  replyMarkup?: InlineKeyboardMarkup,
+): Promise<boolean> {
+  return (await telegramRequest("sendPhoto", {
+    chat_id: chatId,
+    photo,
+    caption,
+    parse_mode: "HTML",
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  })) !== null;
+}
+
 export async function editTelegramMessage(
   chatId: number | string,
   messageId: number,

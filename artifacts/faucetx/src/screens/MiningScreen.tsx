@@ -21,6 +21,7 @@ import type { AppView, MiningSession, AdView, PlatformSettings } from '../lib/ty
 const DAILY_BOOST_LIMIT = 6;
 const BOOST_COOLDOWN_MS = 5 * 60 * 1000;
 const DAILY_MINING_BOOST_RETURN_KEY = 'daily-mission-mining-boost-return';
+const MINING_BOOST_SERVER_VERIFICATION_READY = false;
 const statIconTints = {
   violet: 'bg-brand-violet/15 text-brand-violet',
   blue: 'bg-brand-blue/15 text-brand-blue',
@@ -178,6 +179,14 @@ export function MiningScreen({ onNavigate }: { onNavigate: (v: AppView) => void 
 
   async function watchAd() {
     if (!profile || !session || !settings || settings.mining_boost_enabled === false) return;
+    if (!MINING_BOOST_SERVER_VERIFICATION_READY) {
+      showToast(
+        'info',
+        'Mining Boost Unavailable',
+        'Mining boosts are paused until ad completions can be verified by the provider server.',
+      );
+      return;
+    }
     const maxAds = settings.max_ads_per_session;
     if (maxAds <= 0) {
       showToast('info', 'Boosts Unavailable', 'No mining ad boost pairs are configured.');
@@ -558,14 +567,14 @@ export function MiningScreen({ onNavigate }: { onNavigate: (v: AppView) => void 
               </div>
             ) : (
               <>
-                <button onClick={watchAd} disabled={watchingAd || !settings.mining_boost_enabled} className="flex h-[60px] w-full items-center justify-between rounded-[18px] bg-btn px-4 text-xl font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                <button onClick={watchAd} disabled={watchingAd || !settings.mining_boost_enabled || !MINING_BOOST_SERVER_VERIFICATION_READY} className="flex h-[60px] w-full items-center justify-between rounded-[18px] bg-btn px-4 text-xl font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
                   <span className="flex min-w-0 items-center gap-3">
                     {watchingAd ? <span className="size-5 rounded-full border-2 border-white/35 border-t-white motion-safe:animate-spin" aria-hidden="true" /> : <Zap className="size-5 shrink-0" fill="currentColor" />}
                     <span>{watchingAd ? 'Verifying boost…' : 'Boost mining'}</span>
                   </span>
                   {!watchingAd && <span className="rounded-xl bg-white/20 px-3 py-1.5 text-sm">+{settings.ad_boost_multiplier}×</span>}
                 </button>
-                {!settings.mining_boost_enabled && <p className="text-center text-xs text-muted">Mining boosts are currently unavailable.</p>}
+                {(!settings.mining_boost_enabled || !MINING_BOOST_SERVER_VERIFICATION_READY) && <p className="text-center text-xs text-muted">Mining boosts are paused until ad completions can be verified by the provider server.</p>}
               </>
             )}
             {watchingAd && (

@@ -45,6 +45,11 @@ import {
   showTelegramHome,
   startTelegramTaskCategory,
 } from "../lib/telegram-task-bot.js";
+import {
+  handleTelegramPostAdCallback,
+  startTelegramPostAdBrowse,
+  telegramPostAdEntryAction,
+} from "../lib/telegram-post-ad.js";
 
 const router = Router();
 const supabaseUrl = process.env["SUPABASE_URL"] ?? process.env["VITE_SUPABASE_URL"];
@@ -636,6 +641,10 @@ router.post("/telegram/webhook", async (req, res) => {
         res.json({ ok: true });
         return;
       }
+      if (await handleTelegramPostAdCallback(callback)) {
+        res.json({ ok: true });
+        return;
+      }
       if (await handleTelegramTaskCallback(callback)) {
         res.json({ ok: true });
         return;
@@ -742,29 +751,41 @@ router.post("/telegram/webhook", async (req, res) => {
         return;
       }
     }
-    if (messageText === "📃 View Post" || messageText === "📄 New Post Ad") {
+    const postAdEntry = telegramPostAdEntryAction(messageText ?? "");
+    if (postAdEntry === "browse") {
       if (message.chat.type !== "private") {
         await sendTelegramMessage(
           message.chat.id,
-          "Open FaucetX in a private chat with the bot to browse Post Ads and earn rewards.",
+          "Open a private chat with the bot to browse sponsored posts.",
+          { replyMarkup: replyKeyboard },
+        );
+        res.json({ ok: true });
+        return;
+      }
+      await startTelegramPostAdBrowse(message.from!.id, message.chat.id);
+      res.json({ ok: true });
+      return;
+    }
+    if (postAdEntry === "advertiser_setup") {
+      if (message.chat.type !== "private") {
+        await sendTelegramMessage(
+          message.chat.id,
+          "Open FaucetX in a private chat with the bot to create a Post Ad campaign.",
           { replyMarkup: replyKeyboard },
         );
         res.json({ ok: true });
         return;
       }
       const miniAppUrl = new URL(await configuredMiniAppUrl());
-      const isPostAdSetup = messageText === "📄 New Post Ad";
-      miniAppUrl.searchParams.set("view", isPostAdSetup ? "post-ad" : "view-post");
+      miniAppUrl.searchParams.set("view", "post-ad");
       await sendTelegramMessage(
         message.chat.id,
-        isPostAdSetup
-          ? "<b>📄 Create a Post Ad</b>\n\n<i>Set up a sponsored post campaign in FaucetX. Campaigns are funded from your existing advertising balance and remain hidden from users until approved.</i>"
-          : "<b>📃 View Post</b>\n\n<i>Browse approved sponsored posts and claim FCX after a server-verified view.</i>",
+        "<b>📄 Create a Post Ad</b>\n\n<i>Set up a sponsored post campaign in FaucetX. Campaigns are funded from your existing advertising balance and remain hidden from users until approved.</i>",
         {
           replyMarkup: {
             inline_keyboard: [[
               {
-                text: isPostAdSetup ? "📝 Open Post Ad Setup" : "📃 Open View Post",
+                text: "📝 Open Post Ad Setup",
                 web_app: { url: miniAppUrl.toString() },
               },
             ]],
@@ -882,6 +903,7 @@ router.post("/telegram/webhook", async (req, res) => {
       callback.message.chat.id === callback.from.id
     ) {
       const taskCallback = callback.data?.startsWith("t:") === true;
+      const postAdCallback = callback.data?.startsWith("pa:") === true;
       const advertiserCallback = callback.data?.startsWith("adw:") === true;
       const verifiedAdministrator = advertiserCallback
         ? await isVerifiedTelegramAdministrator(callback.from.id)
@@ -909,8 +931,10 @@ router.post("/telegram/webhook", async (req, res) => {
           ? "<b>⚠️ Campaign action unavailable</b>\n\n<i>We could not complete this campaign step. Use the latest prompt and try again.</i>"
           : taskCallback
           ? "Sorry, this task action could not be completed. Please try again."
+          : postAdCallback
+          ? "Sorry, this sponsored post action could not be completed. Please try again."
           : "Sorry, this request could not be completed. Please try again.",
-        taskCallback || advertiserCallback ? {} : { replyMarkup: await inlineButtons() },
+        taskCallback || postAdCallback || advertiserCallback ? {} : { replyMarkup: await inlineButtons() },
       );
     } else if (update.message && isPrivateUserMessage(update.message)) {
       const messageText = update.message.text?.trim() ?? "";

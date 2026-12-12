@@ -88,7 +88,6 @@ REVOKE ALL ON FUNCTION public.approve_swap(uuid, uuid),
   public.check_daily_transfer_limit(uuid),
   public.cleanup_expired_payment_requests(),
   public.credit_advertiser_wallet(uuid, numeric),
-  public.fcx_transfer(uuid, text, boolean, numeric, text),
   public.flag_fraud(uuid, text, text, jsonb),
   public.get_wallet_summary(uuid),
   public.log_audit(text, text, uuid, jsonb),
@@ -98,12 +97,20 @@ GRANT EXECUTE ON FUNCTION public.approve_swap(uuid, uuid),
   public.check_daily_transfer_limit(uuid),
   public.cleanup_expired_payment_requests(),
   public.credit_advertiser_wallet(uuid, numeric),
-  public.fcx_transfer(uuid, text, boolean, numeric, text),
   public.flag_fraud(uuid, text, text, jsonb),
   public.get_wallet_summary(uuid),
   public.log_audit(text, text, uuid, jsonb),
   public.reset_daily_transfer_limits()
 TO service_role;
+
+DO $$
+BEGIN
+  IF to_regprocedure('public.fcx_transfer(uuid,text,boolean,numeric,text)') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON FUNCTION public.fcx_transfer(uuid,text,boolean,numeric,text) FROM PUBLIC, anon, authenticated';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION public.fcx_transfer(uuid,text,boolean,numeric,text) TO service_role';
+  END IF;
+END;
+$$;
 
 DO $$
 DECLARE
