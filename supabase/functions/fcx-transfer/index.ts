@@ -47,10 +47,32 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { sender_id, recipient_handle, amount, balance_type, note, request_id } = await req.json() as TransferRequest;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return new Response(JSON.stringify({ error: "Invalid transfer request" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return new Response(JSON.stringify({ error: "Invalid transfer request" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const request = body as Record<string, unknown>;
+    const sender_id = request.sender_id;
+    const recipient_handle = request.recipient_handle;
+    const amount = request.amount;
+    const balance_type = request.balance_type;
+    const note = request.note;
+    const request_id = request.request_id;
 
     // Validate sender matches token
-    if (user.id !== sender_id) {
+    if (typeof sender_id !== "string" || user.id !== sender_id) {
       return new Response(JSON.stringify({ error: "Sender ID mismatch" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -58,7 +80,12 @@ Deno.serve(async (req: Request) => {
     }
 
     // Validate amount
-    if (!amount || amount <= 0 || !["earned", "promotional"].includes(balance_type)) {
+    if (
+      typeof amount !== "number" ||
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      (balance_type !== "earned" && balance_type !== "promotional")
+    ) {
       return new Response(JSON.stringify({ error: "Invalid amount" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -72,7 +99,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const cleanRequestId = request_id?.trim() || crypto.randomUUID();
+    const cleanRequestId = typeof request_id === "string" ? request_id.trim() : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cleanRequestId)) {
       return new Response(JSON.stringify({ error: "Invalid request id" }), {
         status: 400,
@@ -81,6 +108,19 @@ Deno.serve(async (req: Request) => {
     }
 
     // Validate handle
+    if (typeof recipient_handle !== "string") {
+      return new Response(JSON.stringify({ error: "Invalid FaucetX Pay handle" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (note !== undefined && note !== null && (typeof note !== "string" || note.length > 500)) {
+      return new Response(JSON.stringify({ error: "Invalid transfer note" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     let handle = recipient_handle.trim().toLowerCase();
     if (handle.startsWith("$")) handle = handle.slice(1);
 
@@ -96,7 +136,7 @@ Deno.serve(async (req: Request) => {
 
     // Atomic transfer using Supabase RPC or manual transaction
     // We use a server-side SQL function for atomicity
-    const { data: result, error: transferError } = await supabase.rpc("fcx_transfer", {
+    const { data: result, error: transferError } = await supabase.rpc("fcx_transfer_v2", {
       p_sender_id: sender_id,
       p_recipient_identifier: handle,
       p_is_telegram_id: isTelegramId,

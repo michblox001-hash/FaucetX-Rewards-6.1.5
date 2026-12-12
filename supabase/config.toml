@@ -12,3 +12,6 @@ verify_jwt = false
 
 [functions.admin-telegram-broadcast]
 verify_jwt = false
+
+[functions.notify-mining-complete]
+verify_jwt = false

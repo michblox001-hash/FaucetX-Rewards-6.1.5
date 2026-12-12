@@ -1003,7 +1003,9 @@ function RequestView({ profile, paymentRequests, onRefresh }: { profile: Profile
             sender_id: profile.id,
             recipient_handle: req.requester_handle,
             amount: req.amount,
+            balance_type: 'earned',
             note: `Payment request: ${req.note || 'No note'}`,
+            request_id: req.id,
           }),
         }
       );

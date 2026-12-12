@@ -808,10 +808,11 @@ Deno.serve(async (req: Request) => {
         });
       }
       if (hasVerifiedTelegramId) {
-        status.monetagTask = await monetagTaskStatus(userId);
+        const monetagStatus = await monetagTaskStatus(userId);
+        status.monetagTask = monetagStatus;
         if (Number(profile.risk_score) >= 60) {
           status.monetagTask = {
-            ...status.monetagTask,
+            ...monetagStatus,
             status: "unavailable",
             reason:
               "This reward is pending account risk review. Please contact support.",
